@@ -147,10 +147,10 @@ pub fn resolve_current_topic(record: &SessionRecord) -> String {
 pub fn summarize_feedback(feedback: &str, max_len: usize) -> String {
     let single_line = feedback.split_whitespace().collect::<Vec<_>>().join(" ");
     if single_line.chars().count() > max_len {
-        let truncated: String = single_line
-            .chars()
-            .take(max_len.saturating_sub(3))
-            .collect();
+        if max_len <= 3 {
+            return ".".repeat(max_len);
+        }
+        let truncated: String = single_line.chars().take(max_len - 3).collect();
         format!("{}...", truncated.trim_end())
     } else {
         single_line
@@ -182,6 +182,19 @@ mod tests {
         assert!(table.contains("| Col A | Column B |"));
         assert!(table.contains("| hello | world    |"));
         assert!(table.contains("| foo   | bar baz  |"));
+    }
+
+    #[test]
+    fn summarize_feedback_respects_character_limits() {
+        for limit in 0..=3 {
+            assert_eq!(summarize_feedback("rust", limit), ".".repeat(limit));
+        }
+        let full = "界".repeat(60);
+        assert_eq!(summarize_feedback(&full, 60), full);
+        assert_eq!(
+            summarize_feedback(&format!("{full}!"), 60),
+            format!("{}...", "界".repeat(57))
+        );
     }
 
     #[test]
