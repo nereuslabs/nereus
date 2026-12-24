@@ -32,11 +32,7 @@ pub async fn search_command(storage: &Arc<SqliteStorage>, query: &str, limit: us
     let rows: Vec<Vec<String>> = results
         .iter()
         .map(|r| {
-            let snippet = if r.feedback.len() > 60 {
-                format!("{}...", &r.feedback[..57])
-            } else {
-                r.feedback.clone()
-            };
+            let snippet = crate::format::summarize_feedback(&r.feedback, 60);
             let ts = if r.timestamp.len() >= 19 {
                 r.timestamp[..19].replace('T', " ")
             } else {
