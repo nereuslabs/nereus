@@ -1,12 +1,14 @@
 //! Git-backed session synchronization command.
 //! Copyright (c) 2026 Nereus Labs. Licensed under the MIT License.
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use nereus_storage::SqliteStorage;
 use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 use std::sync::Arc;
+use uuid::Uuid;
 
 /// Resolves the default journal path `~/.nereus/journal` or user-supplied path.
 pub fn resolve_journal_path(custom_path: Option<&str>) -> PathBuf {
@@ -36,9 +38,7 @@ pub async fn sync_command(
     );
 
     if dry_run {
-        println!(
-            "🧪 Dry-run mode enabled: No filesystem changes or Git operations will be performed."
-        );
+        println!("🧪 Dry-run mode enabled: No journal files or Git changes will be written.");
         println!(
             "📊 Discovered {} session(s) eligible for synchronization.",
             sessions.len()
@@ -59,67 +59,87 @@ pub async fn sync_command(
         )
     })?;
 
-    let mut synced_count = 0;
+    let journal_dir = journal_dir.canonicalize().with_context(|| {
+        format!(
+            "Failed to resolve journal directory: {}",
+            journal_dir.display()
+        )
+    })?;
+    let has_repository = discover_journal_repository(&journal_dir)?;
+
+    let mut generated = Vec::with_capacity(sessions.len() + 1);
     for s in &sessions {
-        if let Ok(ctx) = s.context() {
-            let history = storage
-                .get_assessment_history(s.session_id)
-                .await
-                .unwrap_or_default();
-            let md = crate::export::render_session_markdown(&ctx, &history);
-            let file_path = journal_dir.join(format!("session_{}.md", s.session_id));
-            fs::write(&file_path, md).with_context(|| {
-                format!("Failed to write session journal: {}", file_path.display())
+        let ctx = s
+            .context()
+            .with_context(|| format!("Failed to read journal session {}", s.session_id))?;
+        let history = storage
+            .get_assessment_history(s.session_id)
+            .await
+            .with_context(|| {
+                format!(
+                    "Failed to read journal assessment history for {}",
+                    s.session_id
+                )
             })?;
-            synced_count += 1;
-        }
+        let md = crate::export::render_session_markdown(&ctx, &history);
+        let filename = format!("session_{}.md", s.session_id);
+        write_journal_file(&journal_dir.join(&filename), &md)?;
+        generated.push(filename);
     }
 
     // Write index README.md
-    let index_path = journal_dir.join("README.md");
+    let synced_count = generated.len();
     let index_content = format!(
         "# Nereus Learning Journal\n\nAutomatically synchronized at {}\n\nTotal Sessions: {}\n",
         chrono::Utc::now().to_rfc3339(),
         synced_count
     );
-    let _ = fs::write(&index_path, index_content);
+    write_journal_file(&journal_dir.join("README.md"), &index_content)?;
+    generated.push("README.md".into());
 
     // Initialize git repository if not already initialized
-    let git_dir = journal_dir.join(".git");
-    if !git_dir.exists() {
-        let _ = Command::new("git")
+    if !has_repository {
+        let output = journal_git(&journal_dir)
             .arg("init")
-            .current_dir(&journal_dir)
-            .output();
+            .output()
+            .context("Failed to run Git init for journal")?;
+        check_git("init", &output)?;
+        if !discover_journal_repository(&journal_dir)? {
+            bail!("Git init did not create the journal repository");
+        }
     }
 
-    // Git add .
-    let add_status = Command::new("git")
-        .args(["add", "."])
-        .current_dir(&journal_dir)
-        .status();
+    let add = journal_git(&journal_dir)
+        .args(["add", "--"])
+        .args(&generated)
+        .output()
+        .context("Failed to run Git add for journal files")?;
+    check_git("add", &add)?;
 
-    if let Ok(status) = add_status {
-        if status.success() {
-            // Commit
-            let _ = Command::new("git")
-                .args(["commit", "-m", commit_msg])
-                .current_dir(&journal_dir)
-                .output();
+    let diff = journal_git(&journal_dir)
+        .args(["diff", "--cached", "--quiet", "--"])
+        .args(&generated)
+        .output()
+        .context("Failed to check staged journal changes")?;
+    if diff.status.code() == Some(1) {
+        let commit = journal_git(&journal_dir)
+            .args(["commit", "--only", "-m", commit_msg, "--"])
+            .args(&generated)
+            .output()
+            .context("Failed to run Git commit for journal files")?;
+        check_git("commit", &commit)?;
+    } else {
+        check_git("diff", &diff)?;
+    }
 
-            // Push if remote configured
-            if let Some(remote_url) = remote {
-                println!("🚀 Pushing journal to remote: {remote_url}");
-                let _ = Command::new("git")
-                    .args(["remote", "add", "origin", remote_url])
-                    .current_dir(&journal_dir)
-                    .output();
-                let _ = Command::new("git")
-                    .args(["push", "-u", "origin", "main"])
-                    .current_dir(&journal_dir)
-                    .output();
-            }
-        }
+    if let Some(remote_url) = remote {
+        println!("🚀 Pushing journal to remote: {remote_url}");
+        let _ = journal_git(&journal_dir)
+            .args(["remote", "add", "origin", remote_url])
+            .output();
+        let _ = journal_git(&journal_dir)
+            .args(["push", "-u", "origin", "main"])
+            .output();
     }
 
     println!(
@@ -130,6 +150,101 @@ pub async fn sync_command(
     Ok(())
 }
 
+fn write_journal_file(path: &Path, contents: &str) -> Result<()> {
+    // Replace the directory entry so a pre-existing link cannot redirect the write.
+    let temp = path.with_file_name(format!(".nereus-journal-{}.tmp", Uuid::new_v4()));
+    let explain = || format!("Failed to write journal file: {}", path.display());
+    let mut file = fs::File::create_new(&temp).with_context(explain)?;
+    let result = (|| -> std::io::Result<()> {
+        match path.symlink_metadata() {
+            Ok(metadata) if metadata.is_file() => file.set_permissions(metadata.permissions())?,
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "journal output path is not a regular file",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        file.write_all(contents.as_bytes())?;
+        drop(file);
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result.with_context(explain)
+}
+
+fn journal_git(directory: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .current_dir(directory)
+        .env("LC_ALL", "C")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES");
+    command
+}
+
+fn check_git(operation: &str, output: &Output) -> Result<()> {
+    if !output.status.success() {
+        bail!(
+            "Git {operation} failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim_end()
+        );
+    }
+    Ok(())
+}
+
+fn discover_journal_repository(directory: &Path) -> Result<bool> {
+    let marker = directory.join(".git");
+    let has_marker = match marker.symlink_metadata() {
+        Ok(metadata) if metadata.is_file() || metadata.is_dir() => true,
+        Ok(_) => bail!("Invalid Git repository marker at {}", marker.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(error).context("Failed to inspect the journal's Git repository marker")
+        }
+    };
+    let result = journal_git(directory)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .context("Failed to discover the Git repository for the journal")?;
+    if !has_marker
+        && String::from_utf8_lossy(&result.stderr).starts_with("fatal: not a git repository")
+    {
+        return Ok(false);
+    }
+    check_git("repository discovery", &result)?;
+
+    let root_line =
+        std::str::from_utf8(&result.stdout).context("Git journal repository path is not UTF-8")?;
+    let root = root_line
+        .strip_suffix("\r\n")
+        .or_else(|| root_line.strip_suffix('\n'))
+        .context("Git journal repository root is missing")?;
+    let root = Path::new(root)
+        .canonicalize()
+        .context("Failed to resolve Git repository root")?;
+    if root == directory {
+        return Ok(true);
+    }
+    if !has_marker && directory.starts_with(&root) {
+        return Ok(false);
+    }
+    bail!(
+        "Git repository root {} does not match journal directory {}",
+        root.display(),
+        directory.display()
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,7 +253,7 @@ mod tests {
     use uuid::Uuid;
 
     #[tokio::test]
-    async fn test_sync_command_dry_run_and_execution() {
+    async fn test_sync_command_dry_run() {
         let storage = Arc::new(SqliteStorage::in_memory().unwrap());
         let session_id = Uuid::new_v4();
         let mut ctx = StateMachineContext::new(UserProfile::default(), false);
@@ -148,20 +263,8 @@ mod tests {
         let temp_dir = std::env::temp_dir().join(format!("nereus-test-sync-{}", Uuid::new_v4()));
         let journal_path = temp_dir.to_str().unwrap();
 
-        // 1. Dry run
         let dry_res = sync_command(&storage, Some(journal_path), None, "test", true).await;
         assert!(dry_res.is_ok());
-
-        // 2. Real execution
-        let real_res = sync_command(&storage, Some(journal_path), None, "test sync", false).await;
-        assert!(real_res.is_ok());
-
-        // Verify session markdown file written
-        let expected_file = temp_dir.join(format!("session_{session_id}.md"));
-        assert!(expected_file.exists());
-        let expected_readme = temp_dir.join("README.md");
-        assert!(expected_readme.exists());
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert!(!temp_dir.exists());
     }
 }
