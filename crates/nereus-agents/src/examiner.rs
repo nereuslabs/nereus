@@ -189,6 +189,12 @@ impl ExaminerAgent {
                 conceptual_question: "Where does the first exclusive borrow begin, and where does its usage conclude? Can the operations be sequenced into distinct lexical scopes or split across disjoint struct fields?".to_string(),
                 identified_weak_areas: vec!["Exclusive Borrowing Scoping (E0499)".to_string()],
             }
+        } else if combined.contains("error[E0308]:") {
+            SocraticGuidance {
+                diagnostic_pointer: "Compiler diagnostic E0308 detected: the expression's type differs from the type expected in this context.".to_string(),
+                conceptual_question: "What type does this expression produce, and what type does the surrounding context expect?".to_string(),
+                identified_weak_areas: vec!["Type Compatibility (E0308)".to_string()],
+            }
         } else if combined.contains("assertion failed") || combined.contains("panicked") {
             SocraticGuidance {
                 diagnostic_pointer: "Test assertion or panic triggered during sandbox verification.".to_string(),
