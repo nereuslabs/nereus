@@ -437,6 +437,37 @@ async fn test_sqlite_atomic_save_session_with_assessment() {
 }
 
 #[tokio::test]
+async fn test_sqlite_atomic_checkpoint_rolls_back_after_assessment_insert_fails() {
+    let storage = SqliteStorage::in_memory().unwrap();
+    let mut ctx = create_sample_context("Rust");
+    let sid = ctx.session_id;
+    let record = AssessmentRecord::new(sid, "pinning", 55.0, "retry", 1, "Review pinning");
+    storage
+        .save_session_with_assessment(&ctx, &record)
+        .await
+        .unwrap();
+
+    ctx.current_topic_index = 1;
+    ctx.state = LearningState::Completed;
+    let mut duplicate = record.clone();
+    duplicate.score = 90.0;
+    duplicate.verdict = "pass".into();
+    let err = storage
+        .save_session_with_assessment(&ctx, &duplicate)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("Failed to insert assessment log"));
+
+    let loaded = storage.load_session(sid).await.unwrap().unwrap();
+    assert_eq!(loaded.current_topic_index, 0);
+    assert!(matches!(loaded.state, LearningState::Coaching { .. }));
+    assert_eq!(
+        storage.get_assessment_history(sid).await.unwrap(),
+        vec![record]
+    );
+}
+
+#[tokio::test]
 async fn test_sqlite_foreign_key_enforcement() {
     let storage = SqliteStorage::in_memory().unwrap();
     let non_existent_sid = Uuid::new_v4();

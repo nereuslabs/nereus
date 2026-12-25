@@ -25,8 +25,20 @@ impl LearningAutomaton {
         Self { registry, ctx }
     }
 
-    /// Advance the state machine by executing the current state's transition logic.
+    /// Advance the state machine and attempt to save the resulting session context.
     pub async fn step(&mut self) -> CoreResult<LearningState> {
+        self.step_without_checkpoint().await?;
+
+        let storage = self.registry.get_storage().await;
+        let _ = storage.save_session(&self.ctx).await;
+
+        Ok(self.ctx.state.clone())
+    }
+
+    /// Advance one transition in memory, returning the assessment if it examined a submission.
+    ///
+    /// The caller owns persistence of the updated context and any returned assessment.
+    pub async fn step_without_checkpoint(&mut self) -> CoreResult<Option<Assessment>> {
         info!("Stepping automaton in state: {}", self.ctx.state.name());
 
         match &self.ctx.state {
@@ -226,6 +238,8 @@ impl LearningAutomaton {
                         retry_count: 1,
                     };
                 }
+
+                return Ok(Some(assessment));
             }
 
             LearningState::Completed => {
@@ -233,10 +247,6 @@ impl LearningAutomaton {
             }
         }
 
-        // Automatically persist state if storage backend is wired
-        let storage = self.registry.get_storage().await;
-        let _ = storage.save_session(&self.ctx).await;
-
-        Ok(self.ctx.state.clone())
+        Ok(None)
     }
 }
