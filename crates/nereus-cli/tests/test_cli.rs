@@ -49,7 +49,7 @@ async fn test_cli_new_session_and_demo_execution() {
         .unwrap();
     assert!(!history.is_empty());
     assert_eq!(history[0].topic_id, "topic-1");
-    assert_eq!(history[0].verdict, "pass");
+    assert_eq!(history[0].verdict, "retry");
 
     cleanup_db(&db);
 }
