@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Checked addition | Nereus WASI playground</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="product">Nereus <span>WASI playground</span></p>
+        <h1>When does addition overflow?</h1>
+        <p class="intro">A Rust <code>u8</code> holds integers from 0 through 255. Predict what <code>checked_add</code> returns, then run the WebAssembly exercise to compare.</p>
+      </header>
+      <div class="workspace">
+        <form id="exercise" class="panel">
+          <h2>Make a prediction</h2>
+          <label for="case">Operands</label>
+          <select id="case" name="case">
+            <option value="inRange">18 + 24</option>
+            <option value="atLimit">250 + 5</option>
+            <option value="overflow">255 + 1</option>
+          </select>
+          <p class="expression"><code id="expression">18_u8.checked_add(24)</code></p>
+          <fieldset>
+            <legend>What will Rust return?</legend>
+            <label class="choice"><input type="radio" name="prediction" value="Some" required> <code>Some(sum)</code></label>
+            <label class="choice"><input type="radio" name="prediction" value="None"> <code>None</code></label>
+          </fieldset>
+          <button id="run" type="submit">Run exercise</button>
+        </form>
+        <section class="panel result" aria-labelledby="result-heading">
+          <h2 id="result-heading">Guest output</h2>
+          <pre id="output" aria-describedby="run-status">No exercise run yet.</pre>
+          <p id="run-status" role="status"></p>
+          <div id="reflection" hidden>
+            <h3>Think it through</h3>
+            <p>How would returning <code>None</code> instead of wrapping to zero help a caller detect overflow?</p>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

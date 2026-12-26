@@ -1,0 +1,109 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #0d1721;
+  color: #edf5fb;
+  line-height: 1.6;
+  --muted: #a9bece;
+  --accent: #75e3ce;
+  --border: #42576a;
+  --surface: #142331;
+}
+
+* { box-sizing: border-box; }
+
+body { margin: 0; }
+
+main {
+  width: min(62rem, 100%);
+  margin-inline: auto;
+  padding: clamp(1.15rem, 4vw, 3rem);
+}
+
+header { margin-block: 1rem 2rem; }
+
+.product { color: var(--accent); font-weight: 700; }
+.product span { color: var(--muted); margin-inline-start: .65rem; font-weight: 500; }
+
+h1, h2, h3 { line-height: 1.17; }
+h1 { font-size: clamp(2.15rem, 5vw, 3.75rem); letter-spacing: -.045em; margin-block: .3rem; }
+h2 { font-size: 1.35rem; margin-block: 0 1.15rem; }
+h3 { font-size: 1.05rem; margin-block: 0 .5rem; }
+
+.intro { max-width: 44rem; color: var(--muted); }
+
+.workspace {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: .9rem;
+  padding: clamp(1rem, 3vw, 1.65rem);
+}
+
+label, legend { font-weight: 600; }
+
+select, button {
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: .45rem;
+  padding: .6rem .75rem;
+}
+
+select {
+  display: block;
+  margin-top: .25rem;
+  width: 100%;
+  background: #0d1721;
+  color: #edf5fb;
+}
+
+code, pre { font-family: ui-monospace, monospace; }
+.expression { color: var(--accent); }
+
+fieldset { border: 0; margin: 0 0 1rem; padding: 0; }
+legend { margin-bottom: .35rem; padding: 0; }
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 2.65rem;
+  padding-inline: .25rem;
+  cursor: pointer;
+}
+
+.choice input { accent-color: var(--accent); }
+
+button {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0d2422;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+button:disabled { cursor: wait; opacity: .7; }
+:focus-visible { outline: 2px solid #ffe0a4; outline-offset: 3px; }
+
+.result pre {
+  min-height: 4rem;
+  padding: 1rem;
+  background: #0d1721;
+  border: 1px solid var(--border);
+  border-radius: .45rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#run-status { color: var(--muted); }
+#reflection { border-block-start: 1px solid var(--border); margin-top: 1rem; padding-top: 1rem; }
+#reflection p { margin-block: 0; }
+
+@media (max-width: 42rem) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+}
