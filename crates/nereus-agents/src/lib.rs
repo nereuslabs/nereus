@@ -15,6 +15,7 @@ pub mod coach;
 pub mod diagnostic;
 pub mod examiner;
 pub mod librarian;
+pub mod review;
 pub mod tutor;
 
 pub use adversary::{AdversaryAgent, AdversaryCategory, AdversaryReport, AdversaryTestCase};

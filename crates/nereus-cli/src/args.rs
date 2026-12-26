@@ -68,6 +68,9 @@ pub enum Commands {
     /// Run the automated Socratic Mentor LLM Benchmark Suite
     Bench(BenchArgs),
 
+    /// Review a small Rust submission and optional compiler stderr supplied as JSON on stdin
+    Review,
+
     /// Search historical topic assessments and feedback using full-text search
     Search(SearchArgs),
 
