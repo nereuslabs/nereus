@@ -1,7 +1,7 @@
 //! Offline tests of the Git learning journal through the real CLI binary.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use uuid::Uuid;
 
@@ -34,6 +34,7 @@ impl JournalFixture {
         }
         command
             .current_dir(&self.root)
+            .env("GIT_ALLOW_PROTOCOL", "file")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", self.root.join("unused.gitconfig"))
             .env("GIT_CONFIG_COUNT", "3")
@@ -70,6 +71,37 @@ impl JournalFixture {
 
     fn sync(&self, options: &[&str]) -> Output {
         self.sync_command(options).output().unwrap()
+    }
+
+    fn init_publisher(&self) {
+        self.run(
+            self.command("git")
+                .args(["init", "--quiet", "--initial-branch=master", "--"])
+                .arg(&self.journal),
+        );
+    }
+
+    fn init_receiver(&self, name: &str) -> PathBuf {
+        let receiver = self.root.join(name);
+        self.run(
+            self.command("git")
+                .args(["init", "--bare", "--quiet", "--"])
+                .arg(&receiver),
+        );
+        receiver
+    }
+
+    fn receiver_refs(&self, receiver: &Path) -> String {
+        self.run(
+            self.command("git")
+                .arg("--git-dir")
+                .arg(receiver)
+                .args(["for-each-ref", "--format=%(refname) %(objectname)"]),
+        )
+    }
+
+    fn publish(&self, receiver: &Path) -> Output {
+        self.sync(&["--remote", receiver.to_str().unwrap()])
     }
 }
 
@@ -198,4 +230,162 @@ fn sync_reports_git_add_and_commit_failures() {
     assert!(!String::from_utf8(commit.stdout)
         .unwrap()
         .contains("Synchronized"));
+}
+
+#[test]
+fn sync_publishes_master_to_explicit_main_without_changing_local_git_settings() {
+    let fixture = JournalFixture::new();
+    fixture.init_publisher();
+    let origin = fixture.init_receiver("original origin.git");
+    let destination = fixture.init_receiver("explicit receiver.git");
+    fixture.git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+    fixture.git(&["config", "push.followTags", "true"]);
+    fixture.git(&[
+        "config",
+        &format!("url.{}.pushInsteadOf", origin.display()),
+        destination.to_str().unwrap(),
+    ]);
+
+    let local = fixture.sync(&[]);
+    assert!(local.status.success(), "{local:?}");
+    assert!(fixture.receiver_refs(&origin).is_empty());
+    fixture.git(&["tag", "-a", "local-tag", "-m", "Keep this tag local"]);
+    let config_path = fixture.journal.join(".git/config");
+    let config_before = fs::read(&config_path).unwrap();
+
+    let dry_run = fixture.sync(&["--dry-run", "--remote", destination.to_str().unwrap()]);
+    assert!(dry_run.status.success(), "{dry_run:?}");
+    assert!(fixture.receiver_refs(&destination).is_empty());
+
+    let output = fixture.publish(&destination);
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .contains("Published the journal"));
+    assert_eq!(fixture.git(&["branch", "--show-current"]), "master\n");
+    assert_eq!(
+        fixture.receiver_refs(&destination),
+        format!("refs/heads/main {}", fixture.git(&["rev-parse", "HEAD"]))
+    );
+    assert!(fixture.receiver_refs(&origin).is_empty());
+    assert_eq!(fs::read(config_path).unwrap(), config_before);
+    assert!(fixture.git(&["for-each-ref", "refs/remotes"]).is_empty());
+}
+
+#[test]
+fn sync_reports_missing_or_rejecting_publication_and_retains_local_commits() {
+    let fixture = JournalFixture::new();
+    fixture.init_publisher();
+    let receiver = fixture.init_receiver("receiver.git");
+    let missing = fixture.root.join("private-destination-marker.git");
+    let missing_output = fixture.publish(&missing);
+    assert_publication_failure(&missing_output, "Git journal push failed");
+    assert!(!String::from_utf8_lossy(&missing_output.stdout).contains("private-destination-marker"));
+    assert!(!String::from_utf8_lossy(&missing_output.stderr).contains("private-destination-marker"));
+    assert!(fixture
+        .git(&["show", "HEAD:README.md"])
+        .contains("Total Sessions: 1"));
+    let initial = fixture.publish(&receiver);
+    assert!(initial.status.success(), "{initial:?}");
+    let published_refs = fixture.receiver_refs(&receiver);
+
+    let unrelated = JournalFixture::new();
+    unrelated.init_publisher();
+    let rejected = unrelated.publish(&receiver);
+    assert_publication_failure(&rejected, "Git journal push failed");
+    assert_eq!(fixture.receiver_refs(&receiver), published_refs);
+    assert!(unrelated
+        .git(&["show", "HEAD:README.md"])
+        .contains("Total Sessions: 1"));
+    assert!(!published_refs.contains(unrelated.git(&["rev-parse", "HEAD"]).trim_end()));
+}
+
+#[test]
+fn sync_refuses_rewritten_or_invalid_publication_destinations() {
+    let fixture = JournalFixture::new();
+    fixture.init_publisher();
+    let destination = fixture.init_receiver("requested.git");
+    let rewrite = fixture.init_receiver("rewritten.git");
+    fixture.git(&[
+        "config",
+        &format!("url.{}.insteadOf", rewrite.display()),
+        destination.to_str().unwrap(),
+    ]);
+
+    let output = fixture.publish(&destination);
+    assert_publication_failure(
+        &output,
+        "Git resolved a different journal publication destination",
+    );
+    assert!(fixture.receiver_refs(&rewrite).is_empty());
+    assert!(fixture.receiver_refs(&destination).is_empty());
+
+    for invalid in [
+        "--remote=",
+        "--remote=-option",
+        "--remote=contains\nnewline",
+    ] {
+        let output = fixture.sync(&[invalid]);
+        assert_publication_failure(&output, "Invalid journal publication destination");
+    }
+}
+
+#[test]
+fn sync_keeps_publication_destination_out_of_git_traces() {
+    let fixture = JournalFixture::new();
+    fixture.init_publisher();
+    let marker = "synthetic-credential-marker";
+    let receiver = fixture.init_receiver(&format!("{marker}.git"));
+    let inherited_trace = fixture.root.join("inherited-event.trace");
+    let configured_trace = fixture.root.join("configured-event.trace");
+    fixture.run(fixture.command("git").args([
+        "config",
+        "--global",
+        "trace2.eventTarget",
+        configured_trace.to_str().unwrap(),
+    ]));
+
+    let options = ["--remote", receiver.to_str().unwrap()];
+    let inherited = fixture
+        .sync_command(&options)
+        .env("GIT_TRACE2_EVENT", &inherited_trace)
+        .output()
+        .unwrap();
+    assert!(inherited.status.success(), "{inherited:?}");
+    let configured = fixture.sync(&options);
+    assert!(configured.status.success(), "{configured:?}");
+
+    for path in [&inherited_trace, &configured_trace] {
+        let trace = fs::read_to_string(path).unwrap();
+        assert!(
+            trace.contains("rev-parse"),
+            "Local Git tracing should remain active"
+        );
+        assert!(
+            !trace.contains(marker),
+            "Publication destination leaked into Git trace"
+        );
+        assert!(
+            !trace.contains("ls-remote"),
+            "Publication tracing should be disabled"
+        );
+    }
+    // Inspect the receiver after reading the traces; its Git invocation includes the marker path.
+    assert_eq!(
+        fixture.receiver_refs(&receiver),
+        format!("refs/heads/main {}", fixture.git(&["rev-parse", "HEAD"]))
+    );
+}
+
+fn assert_publication_failure(output: &Output, cause: &str) {
+    assert!(!output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stdout.contains("locally"), "{output:?}");
+    assert!(!stdout.contains("Published the journal"), "{output:?}");
+    assert!(
+        stderr.contains("Remote journal publication failed after local synchronization"),
+        "{output:?}"
+    );
+    assert!(stderr.contains(cause), "{output:?}");
 }

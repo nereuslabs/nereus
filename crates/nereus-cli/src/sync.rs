@@ -132,21 +132,82 @@ pub async fn sync_command(
         check_git("diff", &diff)?;
     }
 
-    if let Some(remote_url) = remote {
-        println!("🚀 Pushing journal to remote: {remote_url}");
-        let _ = journal_git(&journal_dir)
-            .args(["remote", "add", "origin", remote_url])
-            .output();
-        let _ = journal_git(&journal_dir)
-            .args(["push", "-u", "origin", "main"])
-            .output();
-    }
-
     println!(
-        "✅ Synchronized {} session journal(s) to {}",
+        "✅ Synchronized {} session journal(s) locally at {}",
         synced_count,
         journal_dir.display()
     );
+
+    if let Some(remote_url) = remote {
+        publish_journal(&journal_dir, remote_url)
+            .context("Remote journal publication failed after local synchronization")?;
+        println!("🚀 Published the journal to the requested remote's main branch");
+    }
+
+    Ok(())
+}
+
+fn publish_journal(directory: &Path, destination: &str) -> Result<()> {
+    if destination.trim().is_empty()
+        || destination.starts_with('-')
+        || destination.chars().any(char::is_control)
+    {
+        bail!("Invalid journal publication destination");
+    }
+
+    // A process-local remote keeps the destination independent of origin and its push settings.
+    let remote = format!("nereus-journal-{}", Uuid::new_v4());
+    let destination_env = "NEREUS_JOURNAL_PUBLICATION_DESTINATION";
+    let url_setting = format!("--config-env=remote.{remote}.url={destination_env}");
+    let push_url_setting = format!("--config-env=remote.{remote}.pushurl={destination_env}");
+    let publication_git = || {
+        let mut git = journal_git(directory);
+        git.args([&url_setting, &push_url_setting])
+            .env(destination_env, destination);
+        // Transport traces can expose credentials or write to externally configured sinks.
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_TRACE") {
+                git.env_remove(&name);
+            }
+        }
+        git.env("GIT_TRACE2", "0")
+            .env("GIT_TRACE2_EVENT", "0")
+            .env("GIT_TRACE2_PERF", "0")
+            .env_remove("GIT_CURL_VERBOSE");
+        git
+    };
+
+    // Git applies insteadOf to both URLs. The explicit pushurl disables pushInsteadOf.
+    let resolved = publication_git()
+        .args(["ls-remote", "--get-url", "--", &remote])
+        .output()
+        .context("Failed to resolve the journal publication destination")?;
+    if !resolved.status.success() {
+        bail!(
+            "Git could not resolve the journal publication destination ({})",
+            resolved.status
+        );
+    }
+    let resolved_url = resolved.stdout.strip_suffix(b"\n");
+    if resolved_url != Some(destination.as_bytes()) {
+        bail!("Git resolved a different journal publication destination");
+    }
+
+    let push = publication_git()
+        .args([
+            "push",
+            "--no-follow-tags",
+            "--recurse-submodules=no",
+            "--",
+            &remote,
+            "HEAD:refs/heads/main",
+        ])
+        .output()
+        .context("Failed to start Git journal publication")?;
+    // A transport can include credentials or destination details in its output.
+    if !push.status.success() {
+        bail!("Git journal push failed ({})", push.status);
+    }
     Ok(())
 }
 
