@@ -61,3 +61,29 @@ jobs:
 
       - name: Run documentation tests
         run: cargo test --workspace --doc
+
+  playground:
+    name: WASI Playground
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust and the WASI target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+          targets: wasm32-wasip1
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Format-check the guest
+        run: rustfmt --edition 2021 --check playground/guest.rs
+
+      - name: Build and test the exercise
+        run: |
+          sh playground/build.sh
+          node --test playground/runner.test.mjs
