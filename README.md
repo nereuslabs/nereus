@@ -198,6 +198,7 @@ Commands:
   sessions  Explore, view history, export, or manage stored sessions
   bench     Run the Socratic mentor benchmark suite against compiler errors
   review    Review a small Rust submission from standard input
+  cockpit   Browse a static Rust review in the offline cockpit
   search    Search historical topic assessments and feedback using full-text search (FTS5)
   sync      Synchronize learning journals and assessment logs with Git repository
   help      Print this message or the help of the given subcommand(s)
@@ -251,6 +252,19 @@ analysis finishes.
 Standard input is limited to 64 KiB, with decoded limits of 16 KiB for source and 32 KiB for
 compiler stderr. Raw source must be UTF-8. The AST review is unavailable above 256 tokens,
 including token groups.
+
+Open a read-only cockpit to browse the same advisory report alongside its source snapshot:
+
+```bash
+nereus cockpit --source submission.rs
+```
+
+Use Tab to switch between guidance and source, Up/Down or Page Up/Page Down to scroll, and
+`q`, Escape, or Ctrl+C to exit. The command needs an interactive terminal. The snapshot stays
+fixed until exit and uses static review without starting a learning session.
+
+On Linux, run the terminal integration check with
+`python3 crates/nereus-cli/tests/cockpit_pty.py target/debug/nereus` after building the binary.
 </details>
 
 ---
