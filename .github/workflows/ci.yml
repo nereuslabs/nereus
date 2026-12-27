@@ -65,9 +65,14 @@ jobs:
   playground:
     name: WASI Playground
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install Rust and the WASI target
         uses: dtolnay/rust-toolchain@stable
@@ -87,3 +92,18 @@ jobs:
         run: |
           sh playground/build.sh
           node --test playground/runner.test.mjs
+
+      - name: Install browser test dependencies
+        if: github.event_name == 'pull_request'
+        working-directory: playground
+        run: npm ci --ignore-scripts
+
+      - name: Install the Chromium headless shell
+        if: github.event_name == 'pull_request'
+        working-directory: playground
+        run: ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+
+      - name: Test the exercise in Chromium
+        if: github.event_name == 'pull_request'
+        working-directory: playground
+        run: npm run test:browser
