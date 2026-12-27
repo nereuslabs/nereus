@@ -68,14 +68,38 @@ pub enum Commands {
     /// Run the automated Socratic Mentor LLM Benchmark Suite
     Bench(BenchArgs),
 
-    /// Review a small Rust submission and optional compiler stderr supplied as JSON on stdin
-    Review,
+    /// Review a small Rust submission from standard input
+    Review(ReviewArgs),
 
     /// Search historical topic assessments and feedback using full-text search
     Search(SearchArgs),
 
     /// Synchronize learning journals and assessment logs with a local or remote Git repository
     Sync(SyncArgs),
+}
+
+/// Arguments for `nereus review`.
+#[derive(clap::Args, Debug, Clone, PartialEq, Eq)]
+pub struct ReviewArgs {
+    /// Read a JSON review request or Rust source from standard input
+    #[arg(long, value_enum, default_value = "json")]
+    pub input: ReviewInput,
+
+    /// Print a JSON report or plain text with Socratic hints
+    #[arg(long, value_enum, default_value = "json")]
+    pub format: ReviewFormat,
+}
+
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewInput {
+    Json,
+    Rust,
+}
+
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewFormat {
+    Json,
+    Text,
 }
 
 /// Arguments for `nereus search`.

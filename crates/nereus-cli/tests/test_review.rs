@@ -5,10 +5,15 @@ use std::process::{Command, Output, Stdio};
 use uuid::Uuid;
 
 fn run_review(input: &[u8], db_path: &Path) -> Output {
+    run_review_with_args(input, db_path, &[])
+}
+
+fn run_review_with_args(input: &[u8], db_path: &Path, args: &[&str]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_nereus"))
         .arg("--db")
         .arg(db_path)
         .arg("review")
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -22,6 +27,82 @@ fn unused_db_path() -> std::path::PathBuf {
     std::env::temp_dir()
         .join(format!("nereus-review-{}", Uuid::new_v4()))
         .join("db.sqlite")
+}
+
+#[test]
+fn review_accepts_raw_rust_and_prints_a_plain_socratic_report() {
+    let db = unused_db_path();
+    let source = "fn copy(value: String) -> String { value.clone() }";
+    let output = run_review_with_args(
+        source.as_bytes(),
+        &db,
+        &["--input", "rust", "--format", "text"],
+    );
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Static code review"));
+    assert!(text.contains("1:42 [Warning] Explicit invocation of .clone() detected"));
+    assert!(text.contains("Consider whether data ownership must be duplicated"));
+    assert!(text.contains("No compiler evidence supplied."));
+    assert!(!text.contains(source));
+
+    let raw_json = run_review_with_args(source.as_bytes(), &db, &["--input", "rust"]);
+    assert!(raw_json.status.success());
+    let request = json!({ "source": source }).to_string();
+    let explicit_json = run_review_with_args(
+        request.as_bytes(),
+        &db,
+        &["--input", "json", "--format", "json"],
+    );
+    assert!(explicit_json.status.success());
+    assert_eq!(raw_json.stdout, explicit_json.stdout);
+    assert_eq!(
+        explicit_json.stdout,
+        run_review(request.as_bytes(), &db).stdout
+    );
+    assert!(!db.parent().unwrap().exists());
+}
+
+#[test]
+fn review_text_preserves_caller_diagnostics_after_invalid_source() {
+    let db = unused_db_path();
+    let request = json!({
+        "source": "fn invalid_source(",
+        "compiler_stderr": "error[E0308]: \u{1b}[1mprivate message\n --> private/path.rs:7:3",
+    })
+    .to_string();
+    let output = run_review_with_args(request.as_bytes(), &db, &["--format", "text"]);
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("The Rust source could not be parsed."));
+    assert!(text.contains("Caller-supplied, unverified findings"));
+    assert!(text.contains("error E0308 at 7:3"));
+    for private in ["private", "invalid_source", "\u{1b}"] {
+        assert!(!text.contains(private));
+    }
+    assert!(!db.parent().unwrap().exists());
+}
+
+#[test]
+fn review_raw_source_rejects_non_utf8_and_enforces_the_existing_source_limit() {
+    let db = unused_db_path();
+    let oversized = "x".repeat(16 * 1024 + 1);
+    for (input, expected) in [
+        (
+            b"fn secret() {}\xff".as_slice(),
+            "expected UTF-8 Rust source",
+        ),
+        (oversized.as_bytes(), "review source exceeds"),
+    ] {
+        let output = run_review_with_args(input, &db, &["--input", "rust"]);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(expected), "{error}");
+        assert!(!error.contains("secret"));
+    }
+    assert!(!db.parent().unwrap().exists());
 }
 
 #[test]
