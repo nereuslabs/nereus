@@ -98,6 +98,43 @@ fn review_reports_code_syntax_and_compiler_provenance_independently() {
 }
 
 #[test]
+fn review_reports_when_either_lane_truncates_findings() {
+    let db = unused_db_path();
+    for (count, code_status, compiler_status) in [
+        (32, "parsed", "caller_supplied"),
+        (33, "parsed_truncated", "caller_supplied_truncated"),
+    ] {
+        let body = "value.clone();\n".repeat(count);
+        let compiler_stderr = (1..=count).fold(String::new(), |mut stderr, line| {
+            use std::fmt::Write as _;
+            writeln!(stderr, "warning: caller detail\n --> scratch.rs:{line}:5").unwrap();
+            stderr
+        });
+        let input = json!({
+            "source": format!("fn duplicate(value: String) {{\n{body}}}"),
+            "compiler_stderr": compiler_stderr,
+        })
+        .to_string();
+        let output = run_review(input.as_bytes(), &db);
+        assert!(output.status.success());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["code_review"]["status"], code_status);
+        assert_eq!(report["compiler_diagnostics"]["status"], compiler_status);
+        let smells = report["code_review"]["findings"].as_array().unwrap();
+        let diagnostics = report["compiler_diagnostics"]["findings"]
+            .as_array()
+            .unwrap();
+        assert_eq!(smells.len(), 32);
+        assert_eq!(diagnostics.len(), 32);
+        for (index, (smell, diagnostic)) in smells.iter().zip(diagnostics).enumerate() {
+            assert_eq!(smell["line"], index + 2);
+            assert_eq!(diagnostic["line"], index + 1);
+        }
+    }
+    assert!(!db.parent().unwrap().exists());
+}
+
+#[test]
 fn review_accepts_rust_scripts_with_bom_and_shebang() {
     let input = json!({
         "source": "\u{feff}#!/usr/bin/env -S rust-script (ignored by the Rust parser\n#! /* comment */ [allow(dead_code)]\nfn copy(value: String) -> String { value.clone() }"

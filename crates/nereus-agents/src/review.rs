@@ -4,12 +4,22 @@ use nereus_core::models::PedagogicalSmell;
 use nereus_sandbox::ast::AstInspectionError;
 use nereus_sandbox::{AstInspector, DiagnosticLevel, DiagnosticParser};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::thread;
+use std::time::Duration;
 use thiserror::Error;
+use tokio::sync::{oneshot, Semaphore};
+use tokio::time::{timeout_at, Instant};
 
 const MAX_SOURCE_BYTES: usize = 16 * 1024;
 const MAX_COMPILER_STDERR_BYTES: usize = 32 * 1024;
 const MAX_SOURCE_TOKENS: usize = 256;
 const AST_WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
+const MAX_FINDINGS: usize = 32;
+const WORKERS_PER_LANE: usize = 2;
+const REVIEW_DEADLINE: Duration = Duration::from_secs(1);
+
+static CODE_LANE: ReviewLane = ReviewLane::new("nereus-code-review", Some(AST_WORKER_STACK_BYTES));
+static DIAGNOSTICS_LANE: ReviewLane = ReviewLane::new("nereus-compiler-evidence", None);
 
 /// Explicit, local input to the advisory reviewers.
 #[derive(Deserialize)]
@@ -45,7 +55,10 @@ pub struct ReviewReport {
 #[serde(rename_all = "snake_case", tag = "status", content = "findings")]
 pub enum CodeReview {
     Parsed(Vec<PedagogicalSmell>),
+    ParsedTruncated(Vec<PedagogicalSmell>),
     InvalidSyntax,
+    Busy,
+    TimedOut,
     Unavailable,
 }
 
@@ -55,6 +68,10 @@ pub enum CompilerEvidence {
     NotProvided,
     /// Parsed from caller-supplied text. Its origin and association with the source are unverified.
     CallerSupplied(Vec<DiagnosticFinding>),
+    /// The first findings from caller-supplied text, in parser order.
+    CallerSuppliedTruncated(Vec<DiagnosticFinding>),
+    Busy,
+    TimedOut,
     Unavailable,
 }
 
@@ -68,6 +85,8 @@ pub struct DiagnosticFinding {
 }
 
 /// Run two independent advisory lanes over a captured request within a Tokio runtime.
+/// A collection deadline applies to the report. Bounded workers that are already
+/// running continue until completion while retaining their lane's capacity.
 pub async fn review_submission(request: ReviewRequest) -> Result<ReviewReport, ReviewInputError> {
     let ReviewRequest {
         source,
@@ -83,26 +102,48 @@ pub async fn review_submission(request: ReviewRequest) -> Result<ReviewReport, R
         return Err(ReviewInputError::CompilerStderrTooLarge);
     }
 
-    let (code_report, code_worker) = tokio::sync::oneshot::channel();
-    // Rust's grammar can recurse even on short input. Reserve a fixed stack for the
-    // token-bounded AST parser and visitor without enlarging the runtime's other workers.
-    let _worker = std::thread::Builder::new()
-        .name("nereus-code-review".to_owned())
-        .stack_size(AST_WORKER_STACK_BYTES)
-        .spawn(move || {
-            let review = match AstInspector::inspect_with_token_limit(&source, MAX_SOURCE_TOKENS) {
-                Ok(findings) => CodeReview::Parsed(findings),
-                Err(AstInspectionError::InvalidSyntax) => CodeReview::InvalidSyntax,
-                Err(AstInspectionError::TokenLimitExceeded) => CodeReview::Unavailable,
-            };
-            let _ = code_report.send(review);
-        });
-    let diagnostic_worker = tokio::task::spawn_blocking(move || {
-        let Some(stderr) = compiler_stderr else {
-            return CompilerEvidence::NotProvided;
-        };
-        let findings = DiagnosticParser::parse(&stderr)
+    let deadline = Instant::now() + REVIEW_DEADLINE;
+    let (code_review, compiler_diagnostics) = tokio::join!(
+        collect_code_review(source, deadline),
+        collect_compiler_evidence(compiler_stderr, deadline)
+    );
+    Ok(ReviewReport {
+        code_review,
+        compiler_diagnostics,
+    })
+}
+
+async fn collect_code_review(source: String, deadline: Instant) -> CodeReview {
+    // A dedicated stack keeps Rust grammar recursion off the Tokio worker stacks.
+    let job = CODE_LANE.start(move || {
+        match AstInspector::inspect_with_token_limit(&source, MAX_SOURCE_TOKENS) {
+            Ok(mut findings) if findings.len() > MAX_FINDINGS => {
+                findings.truncate(MAX_FINDINGS);
+                CodeReview::ParsedTruncated(findings)
+            }
+            Ok(findings) => CodeReview::Parsed(findings),
+            Err(AstInspectionError::InvalidSyntax) => CodeReview::InvalidSyntax,
+            Err(AstInspectionError::TokenLimitExceeded) => CodeReview::Unavailable,
+        }
+    });
+    match collect(job, deadline).await {
+        Ok(review) => review,
+        Err(LaneFailure::Busy) => CodeReview::Busy,
+        Err(LaneFailure::TimedOut) => CodeReview::TimedOut,
+        Err(LaneFailure::Unavailable) => CodeReview::Unavailable,
+    }
+}
+
+async fn collect_compiler_evidence(stderr: Option<String>, deadline: Instant) -> CompilerEvidence {
+    let Some(stderr) = stderr else {
+        return CompilerEvidence::NotProvided;
+    };
+    let job = DIAGNOSTICS_LANE.start(move || {
+        let diagnostics = DiagnosticParser::parse(&stderr);
+        let truncated = diagnostics.len() > MAX_FINDINGS;
+        let findings = diagnostics
             .into_iter()
+            .take(MAX_FINDINGS)
             .map(|diagnostic| DiagnosticFinding {
                 level: diagnostic.level,
                 code: diagnostic.code,
@@ -110,18 +151,129 @@ pub async fn review_submission(request: ReviewRequest) -> Result<ReviewReport, R
                 column: diagnostic.span.map(|span| span.column),
             })
             .collect();
-        CompilerEvidence::CallerSupplied(findings)
+        if truncated {
+            CompilerEvidence::CallerSuppliedTruncated(findings)
+        } else {
+            CompilerEvidence::CallerSupplied(findings)
+        }
     });
-    let (code_review, compiler_diagnostics) = tokio::join!(code_worker, diagnostic_worker);
-    Ok(ReviewReport {
-        code_review: code_review.unwrap_or(CodeReview::Unavailable),
-        compiler_diagnostics: compiler_diagnostics.unwrap_or(CompilerEvidence::Unavailable),
-    })
+    match collect(job, deadline).await {
+        Ok(evidence) => evidence,
+        Err(LaneFailure::Busy) => CompilerEvidence::Busy,
+        Err(LaneFailure::TimedOut) => CompilerEvidence::TimedOut,
+        Err(LaneFailure::Unavailable) => CompilerEvidence::Unavailable,
+    }
+}
+
+type LaneResult<T> = Result<oneshot::Receiver<(Instant, T)>, LaneFailure>;
+
+struct ReviewLane {
+    name: &'static str,
+    stack_size: Option<usize>,
+    capacity: Semaphore,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LaneFailure {
+    Busy,
+    TimedOut,
+    Unavailable,
+}
+
+impl ReviewLane {
+    const fn new(name: &'static str, stack_size: Option<usize>) -> Self {
+        Self {
+            name,
+            stack_size,
+            capacity: Semaphore::const_new(WORKERS_PER_LANE),
+        }
+    }
+
+    fn start<T: Send + 'static>(
+        &'static self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> LaneResult<T> {
+        let permit = self.capacity.try_acquire().map_err(|_| LaneFailure::Busy)?;
+        let (sender, receiver) = oneshot::channel();
+        let mut worker = thread::Builder::new().name(self.name.to_owned());
+        if let Some(stack_size) = self.stack_size {
+            worker = worker.stack_size(stack_size);
+        }
+        worker
+            .spawn(move || {
+                // The job owns its slot even if the collector has gone away.
+                let _permit = permit;
+                let result = work();
+                let completed = Instant::now();
+                let _ = sender.send((completed, result));
+            })
+            .map_err(|_| LaneFailure::Unavailable)?;
+        Ok(receiver)
+    }
+}
+
+async fn collect<T>(job: LaneResult<T>, deadline: Instant) -> Result<T, LaneFailure> {
+    let (completed, result) = timeout_at(deadline, job?)
+        .await
+        .map_err(|_| LaneFailure::TimedOut)?
+        .map_err(|_| LaneFailure::Unavailable)?;
+    if completed > deadline {
+        return Err(LaneFailure::TimedOut);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn deadline_preserves_completed_sibling_and_slow_worker_capacity() {
+        static SLOW_LANE: ReviewLane = ReviewLane::new("review-test-slow", None);
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let slow = SLOW_LANE.start(move || held.recv().unwrap());
+        let (sender, fast) = oneshot::channel();
+        sender.send((Instant::now(), "evidence")).unwrap();
+
+        let deadline = Instant::now();
+        let (slow, fast) = tokio::join!(collect(slow, deadline), collect(Ok(fast), deadline));
+        assert_eq!(slow, Err(LaneFailure::TimedOut));
+        assert_eq!(fast, Ok("evidence"));
+        assert_eq!(SLOW_LANE.capacity.available_permits(), WORKERS_PER_LANE - 1);
+        release.send(()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn deadline_rejects_a_ready_result_completed_too_late() {
+        let deadline = Instant::now();
+        let (sender, receiver) = oneshot::channel();
+        sender
+            .send((deadline + Duration::from_secs(1), ()))
+            .unwrap();
+        assert_eq!(
+            collect(Ok(receiver), deadline).await,
+            Err(LaneFailure::TimedOut)
+        );
+    }
+
+    #[tokio::test]
+    async fn dropped_collector_keeps_capacity_reserved_until_work_finishes() {
+        static LANE: ReviewLane = ReviewLane::new("review-test-capacity", None);
+        let (release_cancelled, held_cancelled) = std::sync::mpsc::channel::<()>();
+        let (release_active, held_active) = std::sync::mpsc::channel::<()>();
+
+        let cancelled = LANE.start(move || held_cancelled.recv().unwrap()).unwrap();
+        let active = LANE.start(move || held_active.recv().unwrap()).unwrap();
+        drop(cancelled);
+        assert!(matches!(LANE.start(|| ()), Err(LaneFailure::Busy)));
+
+        release_active.send(()).unwrap();
+        active.await.unwrap();
+        drop(LANE.capacity.acquire().await.unwrap());
+        let next = LANE.start(|| "new review").unwrap();
+        assert_eq!(next.await.unwrap().1, "new review");
+        release_cancelled.send(()).unwrap();
+    }
 
     #[tokio::test]
     async fn checks_decoded_input_limits_for_library_callers() {
