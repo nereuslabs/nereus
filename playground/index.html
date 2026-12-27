@@ -13,6 +13,7 @@
         <p class="product">Nereus <span>WASI playground</span></p>
         <h1>When does addition overflow?</h1>
         <p class="intro">A Rust <code>u8</code> holds integers from 0 through 255. Predict what <code>checked_add</code> returns, then run the WebAssembly exercise to compare.</p>
+        <p id="practice-progress" role="status">0 of 3 cases completed</p>
       </header>
       <div class="workspace">
         <form id="exercise" class="panel">
@@ -37,10 +38,15 @@
           <p id="run-status" role="status"></p>
           <div id="reflection" hidden>
             <h3>Think it through</h3>
-            <p>How would returning <code>None</code> instead of wrapping to zero help a caller detect overflow?</p>
+            <p id="reflection-prompt"></p>
+            <button id="next-case" type="button">Try the next untried case</button>
           </div>
         </section>
       </div>
+      <section id="comparison" class="panel" aria-labelledby="comparison-heading" hidden>
+        <h2 id="comparison-heading">Compare all three results</h2>
+        <p>What separates the cases that returned <code>Some</code> from the one that returned <code>None</code>? Use the operands menu to revisit any case.</p>
+      </section>
     </main>
   </body>
 </html>
