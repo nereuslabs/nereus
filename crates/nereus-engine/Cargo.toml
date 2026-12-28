@@ -7,8 +7,10 @@ license.workspace = true
 description = "Algebraic Finite State Machine orchestrator and transition engine for Nereus 2.0"
 
 [dependencies]
+nereus-agents = { workspace = true }
 nereus-core = { workspace = true }
 nereus-plugin = { workspace = true }
+nereus-sandbox = { workspace = true }
 async-trait = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

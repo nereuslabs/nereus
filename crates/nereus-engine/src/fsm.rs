@@ -1,12 +1,14 @@
 //! Algebraic Finite State Machine orchestrator.
 
 use crate::evaluator::{evaluate_verdict, sanitize_socratic_feedback};
+use nereus_agents::ExaminerAgent;
 use nereus_core::error::CoreResult;
 use nereus_core::models::{
     Assessment, DiagnosticQuestion, Roadmap, RoadmapTopic, UserProfile, Verdict, WeaknessReport,
 };
 use nereus_core::state::{LearningState, StateMachineContext};
 use nereus_plugin::ModuleRegistry;
+use nereus_sandbox::DiagnosticParser;
 use tracing::{debug, info, warn};
 
 /// The central automaton driving Socratic learning state transitions.
@@ -172,24 +174,35 @@ impl LearningAutomaton {
                 // 2. Score assessment
                 let score = if sandbox_result.success { 90.0 } else { 55.0 };
                 let verdict = evaluate_verdict(&topic, score);
-                let raw_feedback = if verdict == Verdict::Pass {
-                    "Sandbox assertions verified successfully."
-                } else {
-                    "Notice compiler error E0382: ownership moved. How does cloning the sender resolve the borrow?"
+                let (feedback, weak_areas) = match verdict {
+                    Verdict::Pass => (
+                        sanitize_socratic_feedback(
+                            "Sandbox assertions verified successfully.",
+                            verdict,
+                        ),
+                        vec![],
+                    ),
+                    Verdict::Retry => {
+                        let headers = advisory_error_headers(&sandbox_result.stderr);
+                        let guidance =
+                            ExaminerAgent::new().generate_socratic_guidance(&topic, &headers, "");
+                        let raw_feedback = format!(
+                            "{}\nReflective Question: {}",
+                            guidance.diagnostic_pointer, guidance.conceptual_question
+                        );
+                        (
+                            sanitize_socratic_feedback(&raw_feedback, verdict),
+                            guidance.identified_weak_areas,
+                        )
+                    }
                 };
-
-                let feedback = sanitize_socratic_feedback(raw_feedback, verdict);
 
                 let assessment = Assessment {
                     topic_id: topic.id.clone(),
                     score,
                     verdict,
                     feedback,
-                    weak_areas: if verdict == Verdict::Pass {
-                        vec![]
-                    } else {
-                        vec!["Ownership".to_string()]
-                    },
+                    weak_areas,
                 };
 
                 if verdict == Verdict::Pass {
@@ -239,4 +252,18 @@ impl LearningAutomaton {
 
         Ok(self.ctx.state.clone())
     }
+}
+
+fn advisory_error_headers(stderr: &str) -> String {
+    // Stderr cannot establish provenance. Pass only validated codes for advisory hints.
+    DiagnosticParser::parse(stderr)
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .filter_map(|diagnostic| diagnostic.error_code())
+        .filter(|code| {
+            matches!(code.as_bytes(), [b'E', digits @ ..]
+                if digits.len() == 4 && digits.iter().all(u8::is_ascii_digit))
+        })
+        .map(|code| format!("error[{code}]:\n"))
+        .collect()
 }
