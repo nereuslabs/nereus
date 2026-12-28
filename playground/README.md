@@ -1,0 +1,26 @@
+# Nereus WASI playground
+
+This browser exercise asks learners to predict the result of Rust's `u8::checked_add` for three preset operand pairs. A repository-owned Rust guest evaluates each pair and writes its result through WASI Preview 1 `fd_write`. The browser compares that output with the prediction and offers a reflection question.
+
+## Build and run locally
+
+Use Rust with `rustup` and Python 3. Build from the repository root:
+
+```sh
+rustup target add wasm32-wasip1
+sh playground/build.sh
+python3 -m http.server --bind 127.0.0.1 --directory playground 8765
+```
+
+Open `http://127.0.0.1:8765/` in a WebAssembly-capable browser. The build creates `playground/checked-add.wasm`, which Git ignores. The page, JavaScript, styles, and compiled guest are served from the same origin.
+
+## Test
+
+Node.js 22 or newer runs the same runner against the built module:
+
+```sh
+sh playground/build.sh
+node --test playground/runner.test.mjs
+```
+
+The runner is dedicated to this exercise. It fetches a fixed asset without credentials or redirects, accepts the fixture's exact import and export names and kinds, and instantiates the guest with one page of memory for each run. The host provides only bounded stdout with no file, network, clock or persistence API. The playground is designed for its bundled guest and preset cases. It provides no editor, guest uploads, or general-purpose sandbox for arbitrary modules.
