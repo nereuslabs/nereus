@@ -2,6 +2,8 @@
 //!
 //! Copyright (c) 2026 Nereus Labs. Licensed under the MIT License.
 
+use std::ops::Range;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -26,8 +28,10 @@ pub const MAX_UNDO_HISTORY: usize = 64;
 pub struct EditorState {
     pub lines: Vec<String>,
     pub cursor_line: usize,
+    /// UTF-8 byte offset at a character boundary in the active line.
     pub cursor_col: usize,
     pub scroll_offset: usize,
+    /// Number of characters skipped from the start of each visible line.
     pub horizontal_offset: usize,
     pub is_focused: bool,
     pub is_modified: bool,
@@ -35,6 +39,7 @@ pub struct EditorState {
     pub redo_stack: Vec<(Vec<String>, usize, usize)>,
     pub is_search_open: bool,
     pub search_query: String,
+    /// Original line and UTF-8 byte offset for each match.
     pub search_matches: Vec<(usize, usize)>,
     pub current_match_index: usize,
 }
@@ -92,8 +97,8 @@ impl EditorState {
                 .push((self.lines.clone(), self.cursor_line, self.cursor_col));
             self.lines = prev_lines;
             self.cursor_line = prev_line.min(self.lines.len().saturating_sub(1));
-            self.cursor_col = prev_col.min(self.lines.get(self.cursor_line).map_or(0, |l| l.len()));
-            self.is_modified = true;
+            self.cursor_col = self.cursor_boundary(prev_col);
+            self.mark_modified();
             true
         } else {
             false
@@ -110,8 +115,8 @@ impl EditorState {
                 .push((self.lines.clone(), self.cursor_line, self.cursor_col));
             self.lines = next_lines;
             self.cursor_line = next_line.min(self.lines.len().saturating_sub(1));
-            self.cursor_col = next_col.min(self.lines.get(self.cursor_line).map_or(0, |l| l.len()));
-            self.is_modified = true;
+            self.cursor_col = self.cursor_boundary(next_col);
+            self.mark_modified();
             true
         } else {
             false
@@ -136,22 +141,20 @@ impl EditorState {
     pub fn update_search_matches(&mut self) {
         self.search_matches.clear();
         if self.search_query.is_empty() {
+            self.current_match_index = 0;
             return;
         }
 
-        let q = self.search_query.to_lowercase();
+        let query = self.search_query.to_lowercase();
         for (line_idx, line) in self.lines.iter().enumerate() {
-            let lower = line.to_lowercase();
-            let mut start = 0;
-            while let Some(pos) = lower[start..].find(&q) {
-                let col = start + pos;
-                self.search_matches.push((line_idx, col));
-                start = col + q.len().max(1);
-            }
+            self.search_matches.extend(
+                search_ranges(line, &query)
+                    .into_iter()
+                    .map(|range| (line_idx, range.start)),
+            );
         }
 
-        if !self.search_matches.is_empty() && self.current_match_index >= self.search_matches.len()
-        {
+        if self.current_match_index >= self.search_matches.len() {
             self.current_match_index = 0;
         }
     }
@@ -202,6 +205,7 @@ impl EditorState {
         self.is_modified = false;
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.refresh_open_search();
     }
 
     /// Clears the editor text.
@@ -212,7 +216,7 @@ impl EditorState {
         self.cursor_col = 0;
         self.scroll_offset = 0;
         self.horizontal_offset = 0;
-        self.is_modified = true;
+        self.mark_modified();
     }
 
     /// Inserts a character at the current cursor position.
@@ -223,14 +227,10 @@ impl EditorState {
             self.cursor_line = self.lines.len() - 1;
         }
 
-        let line = &mut self.lines[self.cursor_line];
-        if self.cursor_col > line.len() {
-            self.cursor_col = line.len();
-        }
-
-        line.insert(self.cursor_col, c);
-        self.cursor_col += 1;
-        self.is_modified = true;
+        let col = self.cursor_boundary(self.cursor_col);
+        self.lines[self.cursor_line].insert(col, c);
+        self.cursor_col = col + c.len_utf8();
+        self.mark_modified();
     }
 
     /// Inserts a newline at the current cursor position with smart auto-indentation.
@@ -242,7 +242,7 @@ impl EditorState {
         }
 
         let current_line = &self.lines[self.cursor_line];
-        let col = self.cursor_col.min(current_line.len());
+        let col = self.cursor_boundary(self.cursor_col);
 
         // Extract leading whitespace for indentation preservation
         let leading_spaces: String = current_line
@@ -269,21 +269,19 @@ impl EditorState {
 
         self.cursor_line += 1;
         self.cursor_col = new_indent.len();
-        self.is_modified = true;
+        self.mark_modified();
     }
 
     /// Deletes the character directly preceding the cursor (Backspace).
     pub fn delete_backspace(&mut self) {
         self.save_snapshot();
+        self.cursor_col = self.cursor_boundary(self.cursor_col);
         if self.cursor_col > 0 {
-            if let Some(line) = self.lines.get_mut(self.cursor_line) {
-                if self.cursor_col <= line.len() {
-                    line.remove(self.cursor_col - 1);
-                    self.cursor_col -= 1;
-                    self.is_modified = true;
-                }
-            }
-        } else if self.cursor_line > 0 {
+            let line = &mut self.lines[self.cursor_line];
+            self.cursor_col = floor_char_boundary(line, self.cursor_col - 1);
+            line.remove(self.cursor_col);
+            self.mark_modified();
+        } else if self.cursor_line > 0 && self.cursor_line < self.lines.len() {
             // Merge with previous line
             let current_line = self.lines.remove(self.cursor_line);
             self.cursor_line -= 1;
@@ -291,23 +289,24 @@ impl EditorState {
             let prev_len = prev_line.len();
             prev_line.push_str(&current_line);
             self.cursor_col = prev_len;
-            self.is_modified = true;
+            self.mark_modified();
         }
     }
 
     /// Deletes the character at the current cursor position (Delete key).
     pub fn delete_char(&mut self) {
         self.save_snapshot();
+        self.cursor_col = self.cursor_boundary(self.cursor_col);
         if self.cursor_line < self.lines.len() {
             let line_len = self.lines[self.cursor_line].len();
             if self.cursor_col < line_len {
                 self.lines[self.cursor_line].remove(self.cursor_col);
-                self.is_modified = true;
+                self.mark_modified();
             } else if self.cursor_line + 1 < self.lines.len() {
                 // Merge next line into current
                 let next_line = self.lines.remove(self.cursor_line + 1);
                 self.lines[self.cursor_line].push_str(&next_line);
-                self.is_modified = true;
+                self.mark_modified();
             }
         }
     }
@@ -315,8 +314,9 @@ impl EditorState {
     /// Moves cursor upward one line.
     pub fn move_cursor_up(&mut self) {
         if self.cursor_line > 0 {
+            let column = self.cursor_character_index();
             self.cursor_line -= 1;
-            self.clamp_cursor_col();
+            self.move_to_character(column);
             if self.cursor_line < self.scroll_offset {
                 self.scroll_offset = self.cursor_line;
             }
@@ -326,26 +326,33 @@ impl EditorState {
     /// Moves cursor downward one line.
     pub fn move_cursor_down(&mut self) {
         if self.cursor_line + 1 < self.lines.len() {
+            let column = self.cursor_character_index();
             self.cursor_line += 1;
-            self.clamp_cursor_col();
+            self.move_to_character(column);
         }
     }
 
     /// Moves cursor left one column.
     pub fn move_cursor_left(&mut self) {
+        self.cursor_col = self.cursor_boundary(self.cursor_col);
         if self.cursor_col > 0 {
-            self.cursor_col -= 1;
+            self.cursor_col =
+                floor_char_boundary(&self.lines[self.cursor_line], self.cursor_col - 1);
         } else if self.cursor_line > 0 {
             self.cursor_line -= 1;
-            self.cursor_col = self.lines[self.cursor_line].len();
+            self.move_to_line_end();
         }
     }
 
     /// Moves cursor right one column.
     pub fn move_cursor_right(&mut self) {
-        let line_len = self.lines.get(self.cursor_line).map_or(0, |l| l.len());
-        if self.cursor_col < line_len {
-            self.cursor_col += 1;
+        self.cursor_col = self.cursor_boundary(self.cursor_col);
+        if let Some(next) = self
+            .lines
+            .get(self.cursor_line)
+            .and_then(|line| line[self.cursor_col..].chars().next())
+        {
+            self.cursor_col += next.len_utf8();
         } else if self.cursor_line + 1 < self.lines.len() {
             self.cursor_line += 1;
             self.cursor_col = 0;
@@ -386,19 +393,46 @@ impl EditorState {
         }
 
         if viewport_width > 0 {
-            if self.cursor_col < self.horizontal_offset {
-                self.horizontal_offset = self.cursor_col;
-            } else if self.cursor_col >= self.horizontal_offset + viewport_width {
-                self.horizontal_offset = self.cursor_col.saturating_sub(viewport_width - 1);
+            let column = self.cursor_character_index();
+            if column < self.horizontal_offset {
+                self.horizontal_offset = column;
+            } else if column >= self.horizontal_offset + viewport_width {
+                self.horizontal_offset = column.saturating_sub(viewport_width - 1);
             }
         }
     }
 
-    fn clamp_cursor_col(&mut self) {
-        let line_len = self.lines.get(self.cursor_line).map_or(0, |l| l.len());
-        if self.cursor_col > line_len {
-            self.cursor_col = line_len;
+    fn cursor_boundary(&self, byte_offset: usize) -> usize {
+        self.lines
+            .get(self.cursor_line)
+            .map_or(0, |line| floor_char_boundary(line, byte_offset))
+    }
+
+    fn mark_modified(&mut self) {
+        self.is_modified = true;
+        self.refresh_open_search();
+    }
+
+    fn refresh_open_search(&mut self) {
+        if self.is_search_open {
+            self.update_search_matches();
         }
+    }
+
+    fn cursor_character_index(&self) -> usize {
+        self.lines.get(self.cursor_line).map_or(0, |line| {
+            line[..floor_char_boundary(line, self.cursor_col)]
+                .chars()
+                .count()
+        })
+    }
+
+    fn move_to_character(&mut self, column: usize) {
+        self.cursor_col = self.lines.get(self.cursor_line).map_or(0, |line| {
+            line.char_indices()
+                .nth(column)
+                .map_or(line.len(), |(byte, _)| byte)
+        });
     }
 
     /// Dispatches keyboard events into character insertions, deletions, newlines, and cursor movements.
@@ -533,6 +567,47 @@ impl EditorState {
     }
 }
 
+fn floor_char_boundary(line: &str, byte_offset: usize) -> usize {
+    let mut byte = byte_offset.min(line.len());
+    while !line.is_char_boundary(byte) {
+        byte -= 1;
+    }
+    byte
+}
+
+fn search_ranges(line: &str, lower_query: &str) -> Vec<Range<usize>> {
+    if lower_query.is_empty() {
+        return Vec::new();
+    }
+
+    let lower_line = line.to_lowercase();
+    let mut matches = lower_line.match_indices(lower_query).peekable();
+    if matches.peek().is_none() {
+        return Vec::new();
+    }
+    // Lowercasing can expand a character. Map the lowercased bytes back to
+    // original boundaries before using a match for navigation or highlighting.
+    let mut lower_byte = 0;
+    let mut boundaries: Vec<_> = line
+        .char_indices()
+        .map(|(original_byte, ch)| {
+            let boundary = (lower_byte, original_byte);
+            lower_byte += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+            boundary
+        })
+        .collect();
+    boundaries.push((lower_line.len(), line.len()));
+
+    matches
+        .map(|(start, found)| {
+            let first = boundaries.partition_point(|&(byte, _)| byte <= start) - 1;
+            let end = start + found.len();
+            let last = boundaries.partition_point(|&(byte, _)| byte < end);
+            boundaries[first].1..boundaries[last].1
+        })
+        .collect()
+}
+
 /// Syntax-highlighted Code Submission Editor Ratatui widget.
 #[derive(Debug, Clone, Default)]
 pub struct EditorWidget<'a> {
@@ -606,6 +681,11 @@ impl<'a> StatefulWidget for EditorWidget<'a> {
         let visible_lines = available_height as usize;
         let start_line = state.scroll_offset;
         let end_line = (start_line + visible_lines).min(state.lines.len());
+        let search_query = if state.is_search_open {
+            state.search_query.to_lowercase()
+        } else {
+            String::new()
+        };
 
         for (i, line_idx) in (start_line..end_line).enumerate() {
             let row = inner_area.y + i as u16;
@@ -635,27 +715,23 @@ impl<'a> StatefulWidget for EditorWidget<'a> {
             // Render syntax-highlighted code line
             let raw_line = &state.lines[line_idx];
             let spans = highlight_rust_line(raw_line);
+            let matches = search_ranges(raw_line, &search_query);
 
             let mut char_idx = 0;
+            let mut byte_idx = 0;
             for span in spans {
                 for ch in span.content.chars() {
                     if char_idx >= state.horizontal_offset && col < inner_area.x + inner_area.width
                     {
                         let mut style = span.style;
-                        let is_match = state.is_search_open
-                            && !state.search_query.is_empty()
-                            && state.search_matches.iter().any(|&(l, c)| {
-                                l == line_idx
-                                    && char_idx >= c
-                                    && char_idx < c + state.search_query.len()
-                            });
+                        let is_match = matches.iter().any(|range| range.contains(&byte_idx));
 
                         if is_match {
                             style = Style::default()
                                 .fg(Color::Black)
                                 .bg(Color::Yellow)
                                 .add_modifier(Modifier::BOLD);
-                        } else if is_cursor_row && char_idx == state.cursor_col {
+                        } else if is_cursor_row && byte_idx == state.cursor_col {
                             // Highlight cursor position with reversed colors
                             style = style.add_modifier(Modifier::REVERSED);
                         }
@@ -664,12 +740,13 @@ impl<'a> StatefulWidget for EditorWidget<'a> {
                         col += 1;
                     }
                     char_idx += 1;
+                    byte_idx += ch.len_utf8();
                 }
             }
 
             // If cursor is at the end of the line on the cursor row
             if is_cursor_row
-                && state.cursor_col >= char_idx
+                && state.cursor_col >= raw_line.len()
                 && col < inner_area.x + inner_area.width
             {
                 buf.get_mut(col, row)
