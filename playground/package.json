@@ -1,0 +1,10 @@
+{
+  "name": "nereus-wasi-playground",
+  "private": true,
+  "scripts": {
+    "test:browser": "node --test browser.test.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

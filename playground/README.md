@@ -25,4 +25,16 @@ sh playground/build.sh
 node --test playground/runner.test.mjs
 ```
 
+The pull request workflow also runs the complete exercise in headless Chromium. To run the same checks locally, build the guest and install the locked test dependencies:
+
+```sh
+sh playground/build.sh
+cd playground
+npm ci --ignore-scripts
+./node_modules/.bin/playwright install --with-deps --only-shell chromium
+npm run test:browser
+```
+
+The tests start their own loopback server and close it after the desktop keyboard and emulated mobile touch flows finish. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed Chromium binary if browser downloads are unavailable. Set `NEREUS_WASI_SCREENSHOT_DIR` to save screenshots of both completed flows.
+
 The runner is dedicated to this exercise. It fetches a fixed asset without credentials or redirects, accepts the fixture's exact import and export names and kinds, and instantiates the guest with one page of memory for each run. The host provides only bounded stdout with no file, network, clock or persistence API. The playground is designed for its bundled guest and preset cases. It provides no editor, guest uploads, or general-purpose sandbox for arbitrary modules.
