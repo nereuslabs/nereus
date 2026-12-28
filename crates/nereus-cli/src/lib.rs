@@ -65,7 +65,7 @@ pub async fn run(args: Cli) -> Result<()> {
             Commands::Bench(bench_args) => {
                 return run_benchmark_command(bench_args).await;
             }
-            Commands::Review => return review::review_command().await,
+            Commands::Review(review_args) => return review::review_command(review_args).await,
             Commands::Sessions(SessionsCommand::List) => {
                 let db_path = resolve_db_path(args.db.as_deref());
                 let storage = Arc::new(SqliteStorage::new(&db_path)?);

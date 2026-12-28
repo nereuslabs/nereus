@@ -197,7 +197,7 @@ Commands:
   resume    Resume a learning session (latest or specified by ID)
   sessions  Explore, view history, export, or manage stored sessions
   bench     Run the Socratic mentor benchmark suite against compiler errors
-  review    Review a small Rust submission from JSON on standard input
+  review    Review a small Rust submission from standard input
   search    Search historical topic assessments and feedback using full-text search (FTS5)
   sync      Synchronize learning journals and assessment logs with Git repository
   help      Print this message or the help of the given subcommand(s)
@@ -224,14 +224,20 @@ Subcommand Examples:
   nereus sync --path ~/.nereus/journal             # Synchronize learning notes with Git repo
 ```
 
-Run a local advisory review by passing a JSON object with a `source` string and, optionally,
-a `compiler_stderr` string to `nereus review` on standard input.
+Run a local advisory review on a Rust file and read the Socratic hints in the terminal.
+
+```bash
+nereus review --input rust --format text < submission.rs
+```
+
+To supply compiler diagnostics or consume a report from a script, use the default JSON modes.
+Pass a JSON object with a `source` string and optional `compiler_stderr` string on standard input.
 
 ```bash
 printf '%s\n' '{"source":"fn copy(value: String) -> String { value.clone() }"}' | nereus review
 ```
 
-The command prints one advisory JSON report with independent code and compiler results.
+Both output formats report code and compiler results independently. The JSON report is the default.
 Code review uses static analysis and reports `parsed`, `parsed_truncated`, or `invalid_syntax`.
 Compiler evidence reports `not_provided`, `caller_supplied`, or `caller_supplied_truncated`.
 Caller-supplied diagnostics can be stale or refer to different source. Each result retains its
@@ -242,8 +248,9 @@ occupied, or `timed_out` when its result misses the shared one-second collection
 The report keeps any result returned by the other reviewer. The deadline starts after input
 validation. While the process is alive, timed-out workers keep their slots until their bounded
 analysis finishes.
-Requests are limited to 64 KiB of JSON, with decoded limits of 16 KiB for source and 32 KiB for
-compiler stderr. The AST review is unavailable above 256 tokens, including token groups.
+Standard input is limited to 64 KiB, with decoded limits of 16 KiB for source and 32 KiB for
+compiler stderr. Raw source must be UTF-8. The AST review is unavailable above 256 tokens,
+including token groups.
 </details>
 
 ---
