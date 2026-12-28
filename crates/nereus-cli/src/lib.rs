@@ -29,8 +29,7 @@ pub use session::{delete_session_command, history_command, list_sessions_command
 pub use sync::{resolve_journal_path, sync_command};
 
 use anyhow::Result;
-use nereus_core::models::{Assessment, UserLevel, UserProfile, Verdict};
-use nereus_core::state::LearningState;
+use nereus_core::models::{UserLevel, UserProfile};
 use nereus_core::traits::StorageBackend;
 use nereus_engine::LearningAutomaton;
 use nereus_llm::{OpenRouterClient, StubLLMClient};
@@ -182,7 +181,10 @@ pub async fn run(args: Cli) -> Result<()> {
 
         let auto = LearningAutomaton::new(registry, profile, args.diagnostic);
         // Persist initial session record so session discovery works immediately
-        let _ = storage.save_session(&auto.ctx).await;
+        let checkpoint = storage.save_session(&auto.ctx).await;
+        if args.demo {
+            checkpoint?;
+        }
         (auto, false)
     };
 
@@ -214,27 +216,20 @@ pub async fn run(args: Cli) -> Result<()> {
                 println!("🎉 Lifecycle simulation complete! All topics mastered.");
                 break;
             }
-            let prev_state = automaton.ctx.state.clone();
             println!(
                 "--- Step {step_i}: Transitioning from {} ---",
-                prev_state.name()
+                automaton.ctx.state.name()
             );
-            let next_state = automaton.step().await?;
-            println!("    New State: {}\n", next_state.name());
-
-            // If an examination step occurred, record an assessment entry to history
-            if let LearningState::Examining { topic, .. } = prev_state {
-                let assessment = Assessment {
-                    topic_id: topic.id.clone(),
-                    score: 90.0,
-                    verdict: Verdict::Pass,
-                    feedback: "Sandbox assertions verified successfully.".to_string(),
-                    weak_areas: vec![],
-                };
+            if let Some(assessment) = automaton.step_without_checkpoint().await? {
                 let record =
                     AssessmentRecord::from_assessment(automaton.ctx.session_id, &assessment, 1);
-                let _ = storage.record_assessment(&record).await;
+                storage
+                    .save_session_with_assessment(&automaton.ctx, &record)
+                    .await?;
+            } else {
+                storage.save_session(&automaton.ctx).await?;
             }
+            println!("    New State: {}\n", automaton.ctx.state.name());
 
             if automaton.ctx.is_completed() {
                 println!("🎉 Lifecycle simulation complete! All topics mastered.");
