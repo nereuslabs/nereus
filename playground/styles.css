@@ -31,6 +31,7 @@ h2 { font-size: 1.35rem; margin-block: 0 1.15rem; }
 h3 { font-size: 1.05rem; margin-block: 0 .5rem; }
 
 .intro { max-width: 44rem; color: var(--muted); }
+#practice-progress { color: var(--accent); font-weight: 600; }
 
 .workspace {
   display: grid;
@@ -103,6 +104,9 @@ button:disabled { cursor: wait; opacity: .7; }
 #run-status { color: var(--muted); }
 #reflection { border-block-start: 1px solid var(--border); margin-top: 1rem; padding-top: 1rem; }
 #reflection p { margin-block: 0; }
+#next-case { margin-top: 1rem; }
+#comparison { margin-top: 1rem; }
+#comparison p { margin-block: 0; }
 
 @media (max-width: 42rem) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
