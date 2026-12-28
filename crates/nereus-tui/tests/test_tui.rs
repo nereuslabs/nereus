@@ -354,6 +354,125 @@ fn test_scroll_keybindings_all_panes() {
 }
 
 #[test]
+fn test_cockpit_editor_edits_utf8_through_keyboard_events() {
+    let mut app = CockpitApp::with_code("a");
+    let mut ctx = make_test_context();
+    app.set_focus(FocusedPane::Editor);
+
+    for key in [
+        KeyCode::End,
+        KeyCode::Char('é'),
+        KeyCode::Char('🦀'),
+        KeyCode::Left,
+        KeyCode::Enter,
+    ] {
+        app.handle_event(AppEvent::Key(make_key_event(key)), &mut ctx);
+    }
+    assert_eq!(app.editor_state.get_code(), "aé\n🦀");
+
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| app.draw_mut(frame, &ctx)).unwrap();
+    for key in [
+        make_key_event(KeyCode::Backspace),
+        make_key_event(KeyCode::Delete),
+        make_ctrl_key_event(KeyCode::Char('z')),
+        make_ctrl_key_event(KeyCode::Char('y')),
+        make_key_event(KeyCode::Backspace),
+    ] {
+        app.handle_event(AppEvent::Key(key), &mut ctx);
+    }
+
+    let submit = make_ctrl_key_event(KeyCode::Enter);
+    assert_eq!(
+        app.handle_event(AppEvent::Key(submit), &mut ctx),
+        AppAction::Submit("a".into())
+    );
+}
+
+#[test]
+fn test_cockpit_editor_search_maps_expanded_lowercase_to_original_text() {
+    let mut app = CockpitApp::with_code("İéx\nİéx");
+    let mut ctx = make_test_context();
+    app.set_focus(FocusedPane::Editor);
+
+    for key in [
+        make_ctrl_key_event(KeyCode::Char('f')),
+        make_key_event(KeyCode::Char('É')),
+    ] {
+        app.handle_event(AppEvent::Key(key), &mut ctx);
+    }
+    assert_eq!(app.editor_state.search_matches, vec![(0, 2), (1, 2)]);
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| app.draw_mut(frame, &ctx)).unwrap();
+    assert_eq!(
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .filter(|cell| cell.symbol() == "é" && cell.bg == ratatui::style::Color::Yellow)
+            .count(),
+        2
+    );
+
+    for key in [KeyCode::Down, KeyCode::Esc, KeyCode::Delete] {
+        app.handle_event(AppEvent::Key(make_key_event(key)), &mut ctx);
+    }
+    assert_eq!(app.editor_state.get_code(), "İéx\nİx");
+}
+
+#[test]
+fn test_cockpit_editor_refreshes_search_after_undo_and_redo() {
+    let mut app = CockpitApp::with_code("éx");
+    let mut ctx = make_test_context();
+    app.set_focus(FocusedPane::Editor);
+
+    for key in [
+        make_key_event(KeyCode::Char('a')),
+        make_ctrl_key_event(KeyCode::Char('f')),
+        make_key_event(KeyCode::Char('é')),
+        make_ctrl_key_event(KeyCode::Char('z')),
+        make_key_event(KeyCode::Down),
+    ] {
+        app.handle_event(AppEvent::Key(key), &mut ctx);
+    }
+    assert_eq!(app.editor_state.search_matches, vec![(0, 0)]);
+    assert_eq!(app.editor_state.cursor_col, 0);
+
+    for key in [
+        make_ctrl_key_event(KeyCode::Char('y')),
+        make_key_event(KeyCode::Down),
+    ] {
+        app.handle_event(AppEvent::Key(key), &mut ctx);
+    }
+    assert_eq!(app.editor_state.search_matches, vec![(0, 1)]);
+    assert_eq!(app.editor_state.cursor_col, 1);
+
+    app.handle_event(AppEvent::Key(make_key_event(KeyCode::Delete)), &mut ctx);
+    assert_eq!(app.editor_state.get_code(), "ax");
+    assert!(app.editor_state.search_matches.is_empty());
+}
+
+#[test]
+fn test_cockpit_editor_vertical_movement_preserves_character_column() {
+    let mut app = CockpitApp::with_code("abc\né🦀x\né");
+    let mut ctx = make_test_context();
+    app.set_focus(FocusedPane::Editor);
+
+    for key in [
+        KeyCode::Right,
+        KeyCode::Right,
+        KeyCode::Down,
+        KeyCode::Char('!'),
+        KeyCode::Down,
+        KeyCode::Char('?'),
+    ] {
+        app.handle_event(AppEvent::Key(make_key_event(key)), &mut ctx);
+    }
+    assert_eq!(app.editor_state.get_code(), "abc\né🦀!x\né?");
+}
+
+#[test]
 fn test_enter_key_submits_code() {
     let mut app = CockpitApp::with_code("pub fn custom_solution() -> bool { true }");
     let mut ctx = make_test_context();
