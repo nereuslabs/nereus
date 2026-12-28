@@ -231,10 +231,17 @@ a `compiler_stderr` string to `nereus review` on standard input.
 printf '%s\n' '{"source":"fn copy(value: String) -> String { value.clone() }"}' | nereus review
 ```
 
-The command prints one advisory JSON report. Code review reports `parsed` with any static
-findings, `invalid_syntax`, or `unavailable`. Compiler evidence reports `not_provided`,
-`caller_supplied`, or `unavailable` if the diagnostics could not be processed. Caller-supplied
-diagnostics can be stale or refer to different source. Code review uses static analysis.
+The command prints one advisory JSON report with independent code and compiler results.
+Code review uses static analysis and reports `parsed`, `parsed_truncated`, or `invalid_syntax`.
+Compiler evidence reports `not_provided`, `caller_supplied`, or `caller_supplied_truncated`.
+Caller-supplied diagnostics can be stale or refer to different source. Each result retains its
+first 32 findings in traversal or parser order.
+
+Each reviewer can also report `unavailable`, `busy` when its two per-process worker slots are
+occupied, or `timed_out` when its result misses the shared one-second collection deadline.
+The report keeps any result returned by the other reviewer. The deadline starts after input
+validation. While the process is alive, timed-out workers keep their slots until their bounded
+analysis finishes.
 Requests are limited to 64 KiB of JSON, with decoded limits of 16 KiB for source and 32 KiB for
 compiler stderr. The AST review is unavailable above 256 tokens, including token groups.
 </details>
