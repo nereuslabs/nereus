@@ -10,7 +10,23 @@ use nereus_core::state::StateMachineContext;
 use nereus_core::traits::StorageBackend;
 use nereus_storage::{AssessmentRecord, SqliteStorage};
 use serde_json::json;
+use std::borrow::Cow;
 use uuid::Uuid;
+
+fn export_excerpt(text: &str) -> Cow<'_, str> {
+    if text.chars().nth(64).is_some() {
+        let prefix: String = text.chars().take(61).collect();
+        Cow::Owned(format!("{prefix}..."))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+fn escape_svg_text(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
 
 /// Generates a comprehensive GitHub Flavored Markdown summary report of a learning session.
 pub fn render_session_markdown(ctx: &StateMachineContext, history: &[AssessmentRecord]) -> String {
@@ -76,11 +92,7 @@ pub fn render_session_markdown(ctx: &StateMachineContext, history: &[AssessmentR
             } else {
                 "🟡 RETRY"
             };
-            let short_feedback = if record.feedback.len() > 64 {
-                format!("{}...", &record.feedback[..61])
-            } else {
-                record.feedback.clone()
-            };
+            let short_feedback = export_excerpt(&record.feedback);
             md.push_str(&format!(
                 "| `{}` | `{}` | {:.1} | {} | {} | {} |\n",
                 record.timestamp,
@@ -280,18 +292,14 @@ pub fn render_session_svg(ctx: &StateMachineContext, history: &[AssessmentRecord
   </text>
 </svg>"##,
         &ctx.session_id.to_string()[..8],
-        ctx.profile.skill,
+        escape_svg_text(&ctx.profile.skill),
         ctx.state.name(),
         (696.0 * (progress_pct / 100.0)).max(12.0),
         progress_pct,
         current_index,
         total_topics,
         pass_count,
-        if ctx.profile.goal.len() > 64 {
-            format!("{}...", &ctx.profile.goal[..61])
-        } else {
-            ctx.profile.goal.clone()
-        },
+        escape_svg_text(&export_excerpt(&ctx.profile.goal)),
         chrono::Utc::now().format("%Y-%m-%d %H:%M UTC"),
         history.len()
     )
