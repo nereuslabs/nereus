@@ -3,6 +3,7 @@
 //! Copyright (c) 2026 Nereus Labs. Licensed under the MIT License.
 
 use nereus_core::models::{PedagogicalSmell, SmellSeverity};
+use proc_macro2::{TokenStream, TokenTree};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Expr, ExprForLoop, ExprMethodCall, ExprUnsafe};
@@ -109,19 +110,62 @@ impl<'ast> Visit<'ast> for SmellVisitor {
 /// Static AST Inspector parsing candidate Rust source code and collecting pedagogical smells.
 pub struct AstInspector;
 
+/// Why an advisory inspection could not produce code findings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AstInspectionError {
+    InvalidSyntax,
+    TokenLimitExceeded,
+}
+
 impl AstInspector {
     /// Parses the provided Rust code and evaluates educational anti-pattern rules.
     ///
     /// If the code contains syntax errors and cannot be parsed into an AST,
     /// returns an empty list, allowing the compiler to report syntax errors first.
     pub fn inspect(code: &str) -> Vec<PedagogicalSmell> {
-        let Ok(file) = syn::parse_file(code) else {
-            return Vec::new();
-        };
+        Self::inspect_file(code).unwrap_or_default()
+    }
 
+    /// Bounds the input to the recursive AST parser by counting both groups and leaf tokens.
+    /// Callers should also bound the source size before lexing.
+    pub fn inspect_with_token_limit(
+        code: &str,
+        max_tokens: usize,
+    ) -> Result<Vec<PedagogicalSmell>, AstInspectionError> {
+        let source = code.strip_prefix('\u{feff}').unwrap_or(code);
+        // Count Rust tokens only. An absolute Unix shebang interpreter is outside the AST.
+        let source = match source
+            .strip_prefix("#!")
+            .and_then(|line| line.trim_start_matches([' ', '\t']).strip_prefix('/'))
+        {
+            Some(path) if !path.starts_with(['/', '*']) => {
+                source.split_once('\n').map_or("", |(_, source)| source)
+            }
+            _ => source,
+        };
+        let tokens = source
+            .parse::<TokenStream>()
+            .map_err(|_| AstInspectionError::InvalidSyntax)?;
+        let mut pending = vec![tokens];
+        let mut remaining = max_tokens;
+        while let Some(stream) = pending.pop() {
+            for token in stream {
+                remaining = remaining
+                    .checked_sub(1)
+                    .ok_or(AstInspectionError::TokenLimitExceeded)?;
+                if let TokenTree::Group(group) = token {
+                    pending.push(group.stream());
+                }
+            }
+        }
+        Self::inspect_file(code)
+    }
+
+    fn inspect_file(code: &str) -> Result<Vec<PedagogicalSmell>, AstInspectionError> {
+        let file = syn::parse_file(code).map_err(|_| AstInspectionError::InvalidSyntax)?;
         let mut visitor = SmellVisitor::default();
         visitor.visit_file(&file);
-        visitor.smells
+        Ok(visitor.smells)
     }
 }
 

@@ -197,6 +197,7 @@ Commands:
   resume    Resume a learning session (latest or specified by ID)
   sessions  Explore, view history, export, or manage stored sessions
   bench     Run the Socratic mentor benchmark suite against compiler errors
+  review    Review a small Rust submission from JSON on standard input
   search    Search historical topic assessments and feedback using full-text search (FTS5)
   sync      Synchronize learning journals and assessment logs with Git repository
   help      Print this message or the help of the given subcommand(s)
@@ -222,6 +223,20 @@ Subcommand Examples:
   nereus search "borrow checker"                   # Full-text search across past assessments
   nereus sync --path ~/.nereus/journal             # Synchronize learning notes with Git repo
 ```
+
+Run a local advisory review by passing a JSON object with a `source` string and, optionally,
+a `compiler_stderr` string to `nereus review` on standard input.
+
+```bash
+printf '%s\n' '{"source":"fn copy(value: String) -> String { value.clone() }"}' | nereus review
+```
+
+The command prints one advisory JSON report. Code review reports `parsed` with any static
+findings, `invalid_syntax`, or `unavailable`. Compiler evidence reports `not_provided`,
+`caller_supplied`, or `unavailable` if the diagnostics could not be processed. Caller-supplied
+diagnostics can be stale or refer to different source. Code review uses static analysis.
+Requests are limited to 64 KiB of JSON, with decoded limits of 16 KiB for source and 32 KiB for
+compiler stderr. The AST review is unavailable above 256 tokens, including token groups.
 </details>
 
 ---
