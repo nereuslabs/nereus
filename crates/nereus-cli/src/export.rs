@@ -22,6 +22,12 @@ fn export_excerpt(text: &str) -> Cow<'_, str> {
     }
 }
 
+fn escape_svg_text(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 /// Generates a comprehensive GitHub Flavored Markdown summary report of a learning session.
 pub fn render_session_markdown(ctx: &StateMachineContext, history: &[AssessmentRecord]) -> String {
     let mut md = String::new();
@@ -286,14 +292,14 @@ pub fn render_session_svg(ctx: &StateMachineContext, history: &[AssessmentRecord
   </text>
 </svg>"##,
         &ctx.session_id.to_string()[..8],
-        ctx.profile.skill,
+        escape_svg_text(&ctx.profile.skill),
         ctx.state.name(),
         (696.0 * (progress_pct / 100.0)).max(12.0),
         progress_pct,
         current_index,
         total_topics,
         pass_count,
-        export_excerpt(&ctx.profile.goal),
+        escape_svg_text(&export_excerpt(&ctx.profile.goal)),
         chrono::Utc::now().format("%Y-%m-%d %H:%M UTC"),
         history.len()
     )

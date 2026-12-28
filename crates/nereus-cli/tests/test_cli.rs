@@ -414,7 +414,8 @@ async fn session_exports_and_local_journal_handle_unicode_text() {
     let journal = std::env::temp_dir().join(format!("nereus_journal_{}", Uuid::new_v4()));
     let storage = SqliteStorage::new(&db).unwrap();
     let profile = UserProfile {
-        goal: "界".repeat(70),
+        skill: "Rust & WebAssembly".into(),
+        goal: format!("Read Vec<T> & {}", "界".repeat(70)),
         ..UserProfile::default()
     };
     let ctx = StateMachineContext::new(profile, false);
@@ -487,5 +488,9 @@ async fn session_exports_and_local_journal_handle_unicode_text() {
     assert!(!markdown.contains("ownership rules"));
     assert_eq!(saved.unwrap().trim_end(), markdown.trim_end());
     let svg = String::from_utf8(svg.stdout).unwrap();
-    assert!(svg.contains(&format!("Goal: {}...", "界".repeat(61))));
+    assert!(svg.contains(">Rust &amp; WebAssembly</tspan>"));
+    assert!(svg.contains(&format!(
+        "Goal: Read Vec&lt;T&gt; &amp; {}...",
+        "界".repeat(47)
+    )));
 }
