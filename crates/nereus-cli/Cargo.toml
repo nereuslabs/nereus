@@ -14,6 +14,9 @@ path = "src/lib.rs"
 name = "nereus"
 path = "src/main.rs"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dependencies]
 nereus-core = { workspace = true }
 nereus-engine = { workspace = true }
@@ -28,6 +31,8 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 anyhow = { workspace = true }
+crossterm = { workspace = true }
+ratatui = { workspace = true }
 uuid = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }

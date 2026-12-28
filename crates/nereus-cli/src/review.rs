@@ -13,14 +13,7 @@ const INVALID_REQUEST: &str =
     "expected a JSON object with a source string and optional compiler_stderr string";
 
 pub async fn review_command(args: &ReviewArgs) -> Result<()> {
-    let mut input = Vec::new();
-    io::stdin()
-        .take((MAX_REQUEST_BYTES + 1) as u64)
-        .read_to_end(&mut input)
-        .context("could not read review request from stdin")?;
-    if input.len() > MAX_REQUEST_BYTES {
-        bail!("review request exceeds {MAX_REQUEST_BYTES} bytes");
-    }
+    let input = read_review_input(io::stdin(), "could not read review request from stdin")?;
     let request = match args.input {
         ReviewInput::Json => {
             if input.trim_ascii_start().first() != Some(&b'{') {
@@ -47,7 +40,19 @@ pub async fn review_command(args: &ReviewArgs) -> Result<()> {
     Ok(())
 }
 
-fn write_text_report(out: &mut impl Write, report: &ReviewReport) -> io::Result<()> {
+pub(crate) fn read_review_input(input: impl Read, read_error: &'static str) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    input
+        .take((MAX_REQUEST_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .context(read_error)?;
+    if bytes.len() > MAX_REQUEST_BYTES {
+        bail!("review request exceeds {MAX_REQUEST_BYTES} bytes");
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn write_text_report(out: &mut impl Write, report: &ReviewReport) -> io::Result<()> {
     let (code_status, smells): (&str, &[PedagogicalSmell]) = match &report.code_review {
         CodeReview::Parsed(findings) if findings.is_empty() => ("No findings.", &[]),
         CodeReview::Parsed(findings) => ("Findings", findings.as_slice()),

@@ -2,6 +2,7 @@
 //! Copyright (c) 2026 Nereus Labs. Licensed under the MIT License.
 
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 use uuid::Uuid;
 
 /// Main command-line arguments for Nereus 2.0.
@@ -70,6 +71,13 @@ pub enum Commands {
 
     /// Review a small Rust submission from standard input
     Review(ReviewArgs),
+
+    /// Browse a static Rust review in the offline cockpit
+    Cockpit {
+        /// Rust source file to review
+        #[arg(long, value_name = "FILE")]
+        source: PathBuf,
+    },
 
     /// Search historical topic assessments and feedback using full-text search
     Search(SearchArgs),

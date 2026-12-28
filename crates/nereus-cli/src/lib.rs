@@ -5,6 +5,7 @@
 
 pub mod args;
 pub mod bench;
+mod cockpit;
 pub mod db;
 pub mod export;
 pub mod format;
@@ -66,6 +67,7 @@ pub async fn run(args: Cli) -> Result<()> {
                 return run_benchmark_command(bench_args).await;
             }
             Commands::Review(review_args) => return review::review_command(review_args).await,
+            Commands::Cockpit { source } => return cockpit::cockpit_command(source).await,
             Commands::Sessions(SessionsCommand::List) => {
                 let db_path = resolve_db_path(args.db.as_deref());
                 let storage = Arc::new(SqliteStorage::new(&db_path)?);

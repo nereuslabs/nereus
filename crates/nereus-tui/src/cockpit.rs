@@ -15,7 +15,7 @@ use ratatui::backend::Backend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
 /// The four interactive panes in the Nereus Cockpit.
@@ -125,6 +125,80 @@ impl CockpitApp {
         let mut app = Self::default();
         app.editor_state.set_code(code);
         app
+    }
+
+    /// Scroll the focused pane in the read-only review view.
+    pub fn scroll_static_review(&mut self, delta: isize) {
+        if self.focused_pane == FocusedPane::Editor {
+            // Keep a line anchor for the preview widget without entering editing mode.
+            let anchor = self
+                .editor_state
+                .cursor_line
+                .saturating_add_signed(delta)
+                .min(self.editor_state.lines.len().saturating_sub(1));
+            self.editor_state.cursor_line = anchor;
+            self.editor_state.scroll_offset = anchor;
+        } else {
+            self.guidance_scroll = self.guidance_scroll.saturating_add_signed(delta);
+        }
+    }
+
+    /// Render the cockpit's source and guidance panes without a learning session.
+    pub fn draw_static_review(&mut self, frame: &mut Frame, report: &str) {
+        let [content, footer] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.size());
+        let source_focused = self.focused_pane == FocusedPane::Editor;
+        let [guidance, source] = if content.width >= 80 {
+            Layout::horizontal([Constraint::Percentage(60), Constraint::Percentage(40)])
+                .areas(content)
+        } else if source_focused {
+            [Rect::default(), content]
+        } else {
+            [content, Rect::default()]
+        };
+
+        let review_block = Block::default()
+            .title(" Offline Socratic Guidance ")
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(if source_focused {
+                Color::DarkGray
+            } else {
+                Color::Cyan
+            }));
+        if guidance.width >= 3 && guidance.height >= 3 {
+            let inner = review_block.inner(guidance);
+            let paragraph = Paragraph::new(report).wrap(Wrap { trim: true });
+            let last_page = paragraph
+                .line_count(inner.width)
+                .saturating_sub(usize::from(inner.height))
+                .min(usize::from(u16::MAX));
+            self.guidance_scroll = self.guidance_scroll.min(last_page);
+            frame.render_widget(
+                paragraph
+                    .block(review_block)
+                    .scroll((self.guidance_scroll as u16, 0)),
+                guidance,
+            );
+        }
+
+        let source_block = Block::default()
+            .title(" Source Preview ")
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(if source_focused {
+                Color::Cyan
+            } else {
+                Color::DarkGray
+            }));
+        frame.render_stateful_widget(
+            EditorWidget::new().block(source_block),
+            source,
+            &mut self.editor_state,
+        );
+        frame.render_widget(
+            Paragraph::new(" Tab pane | Up/Down scroll | q quit")
+                .style(Style::default().fg(Color::Gray)),
+            footer,
+        );
     }
 
     /// Advances active focus to the next pane in sequence.

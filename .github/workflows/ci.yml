@@ -59,5 +59,8 @@ jobs:
       - name: Run unit and integration tests
         run: cargo test --workspace --all-targets
 
+      - name: Verify offline cockpit in a pseudo-terminal
+        run: python3 crates/nereus-cli/tests/cockpit_pty.py target/debug/nereus
+
       - name: Run documentation tests
         run: cargo test --workspace --doc
