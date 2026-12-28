@@ -711,6 +711,45 @@ fn test_examiner_assess_failed_execution_with_socratic_guidance() {
 }
 
 #[test]
+fn test_examiner_assess_type_mismatch_with_socratic_guidance() {
+    let examiner = ExaminerAgent::new();
+    let topic = RoadmapTopic {
+        id: "topic-types".to_string(),
+        title: "Type System".to_string(),
+        description: String::new(),
+        difficulty: 0.5,
+        prerequisites: vec![],
+        estimated_hours: 2.0,
+    };
+    let sandbox = SandboxExecutionResult {
+        success: false,
+        exit_code: 101,
+        stdout: String::new(),
+        stderr: "error[E0308]: mismatched types\n  = note: expected `u32`, found `&str`"
+            .to_string(),
+        duration_ms: 120,
+    };
+
+    let assessment = examiner.assess_execution(&topic, &sandbox);
+
+    assert_eq!(assessment.topic_id, topic.id);
+    assert_eq!(assessment.verdict, Verdict::Retry);
+    assert_eq!(assessment.score, 50.0);
+    assert_eq!(assessment.weak_areas, ["Type Compatibility (E0308)"]);
+    assert!(assessment.feedback.contains("E0308"));
+    assert!(assessment
+        .feedback
+        .contains("What type does this expression produce"));
+    assert!(assessment
+        .feedback
+        .contains("what type does the surrounding context expect"));
+    assert!(ExaminerAgent::is_socratic_compliant(
+        &assessment.feedback,
+        assessment.verdict
+    ));
+}
+
+#[test]
 fn test_examiner_socratic_compliance_validator() {
     // Valid Socratic guidance
     let valid_feedback = "Examine the lifetime scopes of your references. Why does the owner drop before the reference is read?";
