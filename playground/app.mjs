@@ -23,7 +23,7 @@ let pending;
 function resetRun() {
   pending?.abort();
   pending = undefined;
-  runButton.disabled = false;
+  runButton.removeAttribute('aria-disabled');
   output.textContent = 'No exercise run yet.';
   status.textContent = '';
   reflection.hidden = true;
@@ -51,13 +51,14 @@ nextButton.addEventListener('click', () => {
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (pending) return;
   resetRun();
   const contents = new FormData(form);
   const caseId = contents.get('case');
   const prediction = contents.get('prediction');
   const current = new AbortController();
   pending = current;
-  runButton.disabled = true;
+  runButton.setAttribute('aria-disabled', 'true');
   status.textContent = 'Running the WebAssembly exercise…';
 
   try {
@@ -84,7 +85,7 @@ form.addEventListener('submit', async (event) => {
   } finally {
     if (pending === current) {
       pending = undefined;
-      runButton.disabled = false;
+      runButton.removeAttribute('aria-disabled');
     }
   }
 });

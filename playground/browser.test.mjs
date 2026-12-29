@@ -11,6 +11,7 @@ const guestPath = '/checked-add.wasm';
 const assetFiles = [
   ['/', 'index.html', 'text/html; charset=utf-8'],
   ['/styles.css', 'styles.css', 'text/css; charset=utf-8'],
+  ['/lighthouse.svg', 'lighthouse.svg', 'image/svg+xml'],
   ['/app.mjs', 'app.mjs', 'text/javascript; charset=utf-8'],
   ['/runner.mjs', 'runner.mjs', 'text/javascript; charset=utf-8'],
   [guestPath, 'checked-add.wasm', 'application/wasm'],
@@ -133,6 +134,7 @@ test('completes the exercise with the desktop keyboard', { timeout: 40_000 }, as
   await tabTo(page, run);
   await runCase(page, submit, 'Some(42)', 1);
   assert.equal(await page.locator('#run-status').textContent(), 'The guest returned a different result from your prediction.');
+  assert.equal(await isFocused(run), true, 'the run button should retain keyboard focus');
 
   await tabTo(page, run);
   await runCase(page, submit, 'Some(42)', 1);
