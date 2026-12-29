@@ -25,8 +25,8 @@ nereus --offline --demo
 **Development preview.** The `develop` branch has a [browser exercise](playground/) that runs a bundled Rust guest through WASI Preview 1. Predict the result of `u8::checked_add` and compare it with the guest's output. Run the three preset cases from a local checkout. The development CLI also offers offline advisory code review and a read-only terminal cockpit:
 
 ```sh
-cargo run --locked -p nereus-cli -- review --input rust --format text < submission.rs
-cargo run --locked -p nereus-cli -- cockpit --source submission.rs
+cargo run -p nereus-cli -- review --input rust --format text < submission.rs
+cargo run -p nereus-cli -- cockpit --source submission.rs
 ```
 
 Follow [the roadmap](docs/ROADMAP.md) for planned work and see the [documentation index](docs/) for developer guides.
@@ -58,8 +58,8 @@ Build from source with the stable Rust toolchain, then try the offline demo and 
 ```sh
 git clone --branch develop https://github.com/nereuslabs/nereus.git
 cd nereus
-cargo run --locked -p nereus-cli -- --offline --demo
-cargo test --locked --workspace
+cargo run -p nereus-cli -- --offline --demo
+cargo test --workspace
 ```
 
 Read the [contribution guide](CONTRIBUTING.md) and [development guide](docs/DEVELOPMENT_GUIDE.md). Open pull requests against `develop`.
