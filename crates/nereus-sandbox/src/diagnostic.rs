@@ -102,7 +102,8 @@ fn header_regex() -> &'static Regex {
 
 fn span_regex() -> &'static Regex {
     SPAN_REGEX.get_or_init(|| {
-        Regex::new(r"^\s*-->\s+([^:\r\n]+):(\d+):(\d+)").expect("Valid span regex pattern")
+        // Drive letters and Unix filenames can contain colons. The location is the final pair.
+        Regex::new(r"^\s*-->\s+([^\r\n]+):([0-9]+):([0-9]+)\s*$").expect("Valid span regex pattern")
     })
 }
 
