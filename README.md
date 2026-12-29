@@ -197,6 +197,8 @@ Commands:
   resume    Resume a learning session (latest or specified by ID)
   sessions  Explore, view history, export, or manage stored sessions
   bench     Run the Socratic mentor benchmark suite against compiler errors
+  review    Review a small Rust submission from standard input
+  cockpit   Browse a static Rust review in the offline cockpit
   search    Search historical topic assessments and feedback using full-text search (FTS5)
   sync      Synchronize learning journals and assessment logs with Git repository
   help      Print this message or the help of the given subcommand(s)
@@ -222,6 +224,47 @@ Subcommand Examples:
   nereus search "borrow checker"                   # Full-text search across past assessments
   nereus sync --path ~/.nereus/journal             # Synchronize learning notes with Git repo
 ```
+
+Run a local advisory review on a Rust file and read the Socratic hints in the terminal.
+
+```bash
+nereus review --input rust --format text < submission.rs
+```
+
+To supply compiler diagnostics or consume a report from a script, use the default JSON modes.
+Pass a JSON object with a `source` string and optional `compiler_stderr` string on standard input.
+
+```bash
+printf '%s\n' '{"source":"fn copy(value: String) -> String { value.clone() }"}' | nereus review
+```
+
+Both output formats report code and compiler results independently. The JSON report is the default.
+Code review uses static analysis and reports `parsed`, `parsed_truncated`, or `invalid_syntax`.
+Compiler evidence reports `not_provided`, `caller_supplied`, or `caller_supplied_truncated`.
+Caller-supplied diagnostics can be stale or refer to different source. Each result retains its
+first 32 findings in traversal or parser order.
+
+Each reviewer can also report `unavailable`, `busy` when its two per-process worker slots are
+occupied, or `timed_out` when its result misses the shared one-second collection deadline.
+The report keeps any result returned by the other reviewer. The deadline starts after input
+validation. While the process is alive, timed-out workers keep their slots until their bounded
+analysis finishes.
+Standard input is limited to 64 KiB, with decoded limits of 16 KiB for source and 32 KiB for
+compiler stderr. Raw source must be UTF-8. The AST review is unavailable above 256 tokens,
+including token groups.
+
+Open a read-only cockpit to browse the same advisory report alongside its source snapshot:
+
+```bash
+nereus cockpit --source submission.rs
+```
+
+Use Tab to switch between guidance and source, Up/Down or Page Up/Page Down to scroll, and
+`q`, Escape, or Ctrl+C to exit. The command needs an interactive terminal. The snapshot stays
+fixed until exit and uses static review without starting a learning session.
+
+On Linux, run the terminal integration check with
+`python3 crates/nereus-cli/tests/cockpit_pty.py target/debug/nereus` after building the binary.
 </details>
 
 ---

@@ -8,7 +8,7 @@ description = "Terminal User Interface (TUI) cockpit for Nereus 2.0"
 
 [dependencies]
 nereus-core = { workspace = true }
-ratatui = { workspace = true }
+ratatui = { workspace = true, features = ["unstable-rendered-line-info"] }
 crossterm = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

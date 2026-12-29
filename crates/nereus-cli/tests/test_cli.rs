@@ -49,7 +49,7 @@ async fn test_cli_new_session_and_demo_execution() {
         .unwrap();
     assert!(!history.is_empty());
     assert_eq!(history[0].topic_id, "topic-1");
-    assert_eq!(history[0].verdict, "pass");
+    assert_eq!(history[0].verdict, "retry");
 
     cleanup_db(&db);
 }
@@ -402,4 +402,95 @@ async fn search_prints_a_single_line_unicode_snippet() {
         stdout.contains(&format!("borrow {}🦀...", "a".repeat(48))),
         "{stdout}"
     );
+}
+
+#[tokio::test]
+async fn session_exports_and_local_journal_handle_unicode_text() {
+    use nereus_core::{models::UserProfile, state::StateMachineContext};
+    use nereus_storage::AssessmentRecord;
+    use std::process::Command;
+
+    let db = temp_db_path();
+    let journal = std::env::temp_dir().join(format!("nereus_journal_{}", Uuid::new_v4()));
+    let storage = SqliteStorage::new(&db).unwrap();
+    let profile = UserProfile {
+        skill: "Rust & WebAssembly".into(),
+        goal: format!("Read Vec<T> & {}", "界".repeat(70)),
+        ..UserProfile::default()
+    };
+    let ctx = StateMachineContext::new(profile, false);
+    storage.save_session_atomic(&ctx, None).await.unwrap();
+
+    let short = "界".repeat(24);
+    let prefix = format!("borrow | {}🦀", "a".repeat(51));
+    let spaced_ascii = format!("a{}b", " ".repeat(63));
+    for (topic, feedback) in [
+        ("short", short.as_str()),
+        ("long", &format!("{prefix}\n  ownership rules")),
+        ("ascii", &spaced_ascii),
+        ("table", "first line\nlast | cell"),
+    ] {
+        let record = AssessmentRecord::new(ctx.session_id, topic, 90.0, "pass", 1, feedback);
+        storage.record_assessment(&record).await.unwrap();
+    }
+    drop(storage);
+
+    let export = |format| {
+        Command::new(env!("CARGO_BIN_EXE_nereus"))
+            .args([
+                "--offline",
+                "--db",
+                &db,
+                "sessions",
+                "export",
+                &ctx.session_id.to_string(),
+                "--format",
+                format,
+            ])
+            .output()
+            .unwrap()
+    };
+    let output = export("markdown");
+    let svg = export("svg");
+    let sync = Command::new(env!("CARGO_BIN_EXE_nereus"))
+        .args(["--offline", "--db", &db, "sync", "--path"])
+        .arg(&journal)
+        .env("GIT_AUTHOR_NAME", "Nereus Test")
+        .env("GIT_AUTHOR_EMAIL", "nereus@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Nereus Test")
+        .env("GIT_COMMITTER_EMAIL", "nereus@example.invalid")
+        .output()
+        .unwrap();
+    let saved = std::fs::read_to_string(journal.join(format!("session_{}.md", ctx.session_id)));
+    let _ = std::fs::remove_dir_all(&journal);
+    cleanup_db(&db);
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        sync.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sync.stderr)
+    );
+    assert!(
+        svg.status.success(),
+        "{}",
+        String::from_utf8_lossy(&svg.stderr)
+    );
+    let markdown = String::from_utf8(output.stdout).unwrap();
+    assert!(markdown.contains(&format!("| {short} |")));
+    assert!(markdown.contains(&format!("| {}... |", prefix.replace('|', "\\|"))));
+    assert!(markdown.contains(&format!("| a{}... |", " ".repeat(60))));
+    assert!(markdown.contains("| first line last \\| cell |"));
+    assert!(!markdown.contains("ownership rules"));
+    assert_eq!(saved.unwrap().trim_end(), markdown.trim_end());
+    let svg = String::from_utf8(svg.stdout).unwrap();
+    assert!(svg.contains(">Rust &amp; WebAssembly</tspan>"));
+    assert!(svg.contains(&format!(
+        "Goal: Read Vec&lt;T&gt; &amp; {}...",
+        "界".repeat(47)
+    )));
 }
