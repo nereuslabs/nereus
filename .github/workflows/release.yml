@@ -19,23 +19,18 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact_name: nereus-${{ github.ref_name }}-linux-x64.tar.gz
-            use_cross: false
-          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             artifact_name: nereus-${{ github.ref_name }}-linux-arm64.tar.gz
-            use_cross: true
           - os: macos-latest
             target: aarch64-apple-darwin
             artifact_name: nereus-${{ github.ref_name }}-darwin-arm64.tar.gz
-            use_cross: false
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             artifact_name: nereus-${{ github.ref_name }}-darwin-x64.tar.gz
-            use_cross: false
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             artifact_name: nereus-${{ github.ref_name }}-win32-x64.zip
-            use_cross: false
 
     steps:
       - name: Checkout repository
@@ -51,26 +46,18 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Install cross (for aarch64 Linux)
-        if: matrix.use_cross
-        uses: taiki-e/install-action@cross
-
-      - name: Build release binary
-        run: |
-          if [ "${{ matrix.use_cross }}" = "true" ]; then
-            cross build --release --target ${{ matrix.target }} -p nereus-cli
-          else
-            cargo build --release --target ${{ matrix.target }} -p nereus-cli
-          fi
-        shell: bash
-
-      - name: Package archive (Unix)
+      - name: Build and verify release archive (Unix)
         if: runner.os != 'Windows'
-        run: |
-          mkdir -p dist
-          tar -czvf "dist/${{ matrix.artifact_name }}" -C "target/${{ matrix.target }}/release" nereus
-          cd dist
-          shasum -a 256 "${{ matrix.artifact_name }}" > "${{ matrix.artifact_name }}.sha256"
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.artifact_name }}
+        run: sh scripts/package-unix-release.sh "$TARGET" "$ARCHIVE" dist
+
+      - name: Build release binary (Windows)
+        if: runner.os == 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --target "$TARGET" -p nereus-cli
         shell: bash
 
       - name: Package archive (Windows)

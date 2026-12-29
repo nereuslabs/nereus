@@ -1,0 +1,54 @@
+name: Native Release Check
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/workflows/release-check.yml'
+      - 'scripts/package-unix-release.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: nereus-check-linux-arm64.tar.gz
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            archive: nereus-check-darwin-x64.tar.gz
+
+    steps:
+      - name: Checkout the proposed merge
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}-release-check
+
+      - name: Build, verify and run the archived executable
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: sh scripts/package-unix-release.sh "$TARGET" "$ARCHIVE" "$RUNNER_TEMP/nereus-release-check"
