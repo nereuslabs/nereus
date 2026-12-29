@@ -115,7 +115,7 @@ async function checkCompletion(page, viewportName) {
   }
 }
 
-test('completes the exercise with the desktop keyboard', { timeout: 40_000 }, async (context) => {
+test('completes the exercise with the desktop keyboard and resets on reload', { timeout: 40_000 }, async (context) => {
   const page = await openExercise(context, { viewport: { width: 1180, height: 860 } });
   const menu = page.getByLabel('Operands');
   const some = page.getByRole('radio', { name: 'Some(sum)', exact: true });
@@ -158,6 +158,16 @@ test('completes the exercise with the desktop keyboard', { timeout: 40_000 }, as
   await tabTo(page, run);
   await runCase(page, submit, 'None', 3);
   await checkCompletion(page, 'desktop');
+
+  assert.equal((await page.reload()).status(), 200);
+  assert.equal(await page.locator('#practice-progress').textContent(), '0 of 3 cases completed');
+  assert.equal(await page.locator('#output').textContent(), 'No exercise run yet.');
+  assert.equal(await page.locator('#reflection').isVisible(), false);
+  assert.equal(await page.locator('#comparison').isVisible(), false);
+
+  await menu.selectOption('inRange');
+  await some.check();
+  await runCase(page, () => run.click(), 'Some(42)', 1);
 });
 
 test('completes the exercise with touch at a 360px mobile viewport', { timeout: 40_000 }, async (context) => {
@@ -189,4 +199,63 @@ test('completes the exercise with touch at a 360px mobile viewport', { timeout: 
   assert.equal(await page.evaluate(() => window.innerWidth), 360);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
   await checkCompletion(page, 'mobile');
+});
+
+test('reports a failed guest download and allows retry without crediting the failure', { timeout: 20_000 }, async (context) => {
+  const page = await openExercise(context);
+  const guestUrl = `${origin}${guestPath}`;
+  const run = page.getByRole('button', { name: 'Run exercise' });
+  await page.getByRole('radio', { name: 'Some(sum)', exact: true }).check();
+
+  await page.route(guestUrl, route => route.fulfill({ status: 503 }), { times: 1 });
+  const [response] = await Promise.all([
+    page.waitForResponse(result => result.url() === guestUrl),
+    run.click(),
+  ]);
+  assert.equal(response.status(), 503);
+  await page.getByText('The exercise could not run.', { exact: false }).waitFor();
+  assert.equal(await run.isEnabled(), true);
+  assert.equal(await page.locator('#output').textContent(), 'No exercise run yet.');
+  assert.equal(await page.locator('#practice-progress').textContent(), '0 of 3 cases completed');
+  assert.equal(await page.locator('#reflection').isVisible(), false);
+
+  await runCase(page, () => run.click(), 'Some(42)', 1);
+  assert.equal(await page.locator('#run-status').textContent(), 'Your prediction matches the guest output.');
+});
+
+test('aborts an in-flight download on case change and credits only the new case', { timeout: 20_000 }, async (context) => {
+  const page = await openExercise(context);
+  const guestUrl = `${origin}${guestPath}`;
+  const menu = page.getByLabel('Operands');
+  const prediction = page.getByRole('radio', { name: 'Some(sum)', exact: true });
+  const run = page.getByRole('button', { name: 'Run exercise' });
+  await prediction.check();
+
+  await page.route(guestUrl, () => {
+    // Hold the first request until the browser cancels it. Closing the page
+    // also releases the interception if an assertion fails.
+  }, { times: 1 });
+  const [request] = await Promise.all([
+    page.waitForRequest(result => result.url() === guestUrl),
+    run.click(),
+  ]);
+  assert.equal(await run.isDisabled(), true);
+  assert.equal(await page.locator('#run-status').textContent(), 'Running the WebAssembly exercise…');
+
+  const [cancelled] = await Promise.all([
+    page.waitForEvent('requestfailed', { predicate: result => result === request }),
+    menu.selectOption('atLimit'),
+  ]);
+  assert.equal(cancelled.failure()?.errorText, 'net::ERR_ABORTED');
+  assert.equal(await run.isEnabled(), true);
+  assert.equal(await prediction.isChecked(), false);
+  assert.equal(await page.locator('#run-status').textContent(), '');
+  assert.equal(await page.locator('#output').textContent(), 'No exercise run yet.');
+  assert.equal(await page.locator('#practice-progress').textContent(), '0 of 3 cases completed');
+  assert.equal(await page.locator('#reflection').isVisible(), false);
+
+  await prediction.check();
+  await runCase(page, () => run.click(), 'Some(255)', 1);
+  await page.getByRole('button', { name: 'Try the next untried case' }).click();
+  assert.equal(await menu.inputValue(), 'inRange');
 });
