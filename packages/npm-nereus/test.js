@@ -7,6 +7,7 @@
 const assert = require("assert");
 const path = require("path");
 const fs = require("fs");
+const os = require("os");
 const { spawnSync } = require("child_process");
 
 console.log("🌊 Testing @nereuslabs/nereus package integrity...\n");
@@ -40,13 +41,17 @@ console.log("   ✓ bin/nereus.js valid.\n");
 console.log("3. Checking install.js exportable logic...");
 const installModule = require("./install.js");
 assert(typeof installModule.getTargetKey === "function", "getTargetKey must be a function");
-assert(installModule.SUPPORTED_TARGETS["darwin-arm64"], "darwin-arm64 target supported");
-assert(installModule.SUPPORTED_TARGETS["darwin-x64"], "darwin-x64 target supported");
-assert(installModule.SUPPORTED_TARGETS["linux-x64"], "linux-x64 target supported");
-assert(installModule.SUPPORTED_TARGETS["win32-x64"], "win32-x64 target supported");
+assert.deepStrictEqual(Object.keys(installModule.SUPPORTED_TARGETS), [
+  "darwin-arm64",
+  "linux-x64",
+  "win32-x64",
+]);
+assert.strictEqual(installModule.SUPPORTED_TARGETS["win32-x64"].ext, "zip");
+for (const target of Object.values(installModule.SUPPORTED_TARGETS)) {
+  assert.match(target.sha256, /^[a-f0-9]{64}$/);
+}
 
 // Test extractArchive on a synthesized test tarball
-const os = require("os");
 const tempExtractDir = fs.mkdtempSync(path.join(os.tmpdir(), "nereus-extract-test-"));
 const tempTarball = path.join(tempExtractDir, "test.tar.gz");
 const testFile = path.join(tempExtractDir, "test.txt");
@@ -93,4 +98,23 @@ assert.strictEqual(helpResult.status, 0, `Launcher --help must exit with 0, got 
 assert(helpResult.stdout.includes("nereus") || helpResult.stdout.includes("Usage"), "Launcher output must show help");
 console.log("   ✓ Launcher --help succeeded.\n");
 
-console.log("✨ All @nereuslabs/nereus tests passed successfully!");
+// Verify a known digest and reject a different one for the same file.
+async function testChecksum() {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nereus-sha256-test-"));
+  const file = path.join(tempDir, "archive");
+  try {
+    fs.writeFileSync(file, "hello");
+    await installModule.verifyChecksum(file, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+    await assert.rejects(installModule.verifyChecksum(file, "0".repeat(64)), /SHA-256/);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+testChecksum().then(() => {
+  console.log("   ✓ Archive checksum verified.\n");
+  console.log("✨ All @nereuslabs/nereus tests passed successfully!");
+}).catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
