@@ -69,7 +69,7 @@ fn review_text_preserves_caller_diagnostics_after_invalid_source() {
     let db = unused_db_path();
     let request = json!({
         "source": "fn invalid_source(",
-        "compiler_stderr": "error[E0308]: \u{1b}[1mprivate message\n --> private/path.rs:7:3",
+        "compiler_stderr": "error[E0308]: \u{1b}[1mprivate message\r\n --> C:\\private\\path.rs:7:3",
     })
     .to_string();
     let output = run_review_with_args(request.as_bytes(), &db, &["--format", "text"]);

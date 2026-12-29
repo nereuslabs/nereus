@@ -25,6 +25,17 @@ fn sample_topic(title: &str) -> RoadmapTopic {
 // ============================================================================
 
 #[test]
+fn diagnostic_span_preserves_colons_in_source_paths() {
+    for file in [r"C:\work\main.rs", "/project/case:digits:12.rs"] {
+        let stderr = format!("error[E0308]: mismatched types\r\n --> {file}:7:3\r\n");
+        let diagnostics = DiagnosticParser::parse(&stderr);
+        let span = diagnostics[0].span.as_ref().unwrap();
+        assert_eq!(span.file, file);
+        assert_eq!((span.line, span.column), (7, 3));
+    }
+}
+
+#[test]
 fn test_diagnostic_parser_e0382_move_error() {
     let stderr = r#"error[E0382]: use of moved value: `tx`
   --> src/main.rs:12:9
