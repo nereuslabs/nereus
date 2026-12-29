@@ -40,3 +40,36 @@ jobs:
       - name: Verify the packed installer with local fixtures
         working-directory: packages/npm-nereus
         run: npm run test:installer
+
+  release-install:
+    name: Install the published release on ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x64
+          - os: macos-15
+            target: darwin-arm64
+          - os: windows-2025
+            target: win32-x64
+
+    steps:
+      - name: Checkout the proposed merge
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify the locally packed wrapper and pinned release binary
+        working-directory: packages/npm-nereus
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: npm run test:release -- "$RELEASE_TARGET"

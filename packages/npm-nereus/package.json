@@ -28,7 +28,8 @@
   "scripts": {
     "postinstall": "node install.js",
     "test": "node test.js",
-    "test:installer": "node --test install.test.js"
+    "test:installer": "node --test install.test.js",
+    "test:release": "node release-smoke.js"
   },
   "files": [
     "bin/",
