@@ -6,7 +6,7 @@
   <p>An open-source, terminal-first programming mentor written in Rust.</p>
 
   <p>
-    <a href="https://github.com/nereuslabs/nereus/releases/tag/v0.3.0">Alpha release</a> ·
+    <a href="https://github.com/nereuslabs/nereus/releases">Releases</a> ·
     <a href="https://nereuslabs.github.io/landing/">Project website</a> ·
     <a href="https://github.com/nereuslabs/nereus/issues">Issues</a>
   </p>
@@ -22,14 +22,33 @@ Nereus helps learners practice programming through exercises and Socratic questi
 nereus --offline --demo
 ```
 
-**Development preview.** The `develop` branch has a [browser exercise](playground/) that runs a bundled Rust guest through WASI Preview 1. Predict the result of `u8::checked_add` and compare it with the guest's output. Run the three preset cases from a local checkout. The development CLI also offers offline advisory code review and a read-only terminal cockpit:
+Use `nereus --help` to see the commands available in your release. The demo writes session data locally. Use `--db PATH` to choose a separate SQLite file.
+
+For live inference in a learning session, set `OPENROUTER_API_KEY` and start `nereus` or run `cargo run -p nereus-cli` from a [source checkout](#contribute). The CLI uses the offline stub when no API key is configured. For key setup, see the [OpenRouter quickstart](https://openrouter.ai/docs/quickstart).
+
+**Development preview.** The `develop` branch has a [browser exercise](playground/) that runs a bundled Rust guest through WASI Preview 1. Predict the result of `u8::checked_add` and compare it with the guest's output. Run the three preset cases from a local checkout.
+
+### Review Rust locally
+
+From a [development checkout](#contribute), run an offline code review or open the read-only cockpit with a Rust file of your own:
 
 ```sh
 cargo run -p nereus-cli -- review --input rust --format text < submission.rs
 cargo run -p nereus-cli -- cockpit --source submission.rs
 ```
 
-Follow [the roadmap](docs/ROADMAP.md) for planned work and see the [documentation index](docs/) for developer guides.
+The cockpit needs an interactive terminal. Use Tab to switch between source and guidance, Up/Down or Page Up/Page Down to scroll, and `q` to exit.
+
+For scripts, `review` reads and writes JSON by default:
+
+```sh
+printf '%s\n' '{"source":"fn copy(value: String) -> String { value.clone() }"}' |
+  cargo run -p nereus-cli -- review
+```
+
+The report keeps static source findings separate from any unverified diagnostics supplied in the optional `compiler_stderr` string. Standard input is limited to 64 KiB, with up to 16 KiB of source and 32 KiB of diagnostics. Use `cargo run -p nereus-cli -- review --help` to see the input and output options.
+
+See the [changelog](CHANGELOG.md) for release history, the [roadmap](docs/ROADMAP.md) for planned work, and the [documentation index](docs/) for developer guides.
 
 ## Install
 
@@ -62,7 +81,7 @@ cargo run -p nereus-cli -- --offline --demo
 cargo test --workspace
 ```
 
-Read the [contribution guide](CONTRIBUTING.md) and [development guide](docs/DEVELOPMENT_GUIDE.md). Open pull requests against `develop`.
+Read the [contribution guide](CONTRIBUTING.md) for pull requests and quality gates, and use the [development guide](docs/DEVELOPMENT_GUIDE.md) for tooling and worktrees. Open pull requests against `develop` and review the [CI checks](https://github.com/nereuslabs/nereus/actions/workflows/ci.yml). The [cockpit PTY test](crates/nereus-cli/tests/cockpit_pty.py) can also be run locally on Linux with `python3 crates/nereus-cli/tests/cockpit_pty.py target/debug/nereus` after building the CLI.
 
 ## License
 
