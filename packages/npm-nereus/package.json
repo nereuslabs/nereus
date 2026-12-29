@@ -27,7 +27,8 @@
   },
   "scripts": {
     "postinstall": "node install.js",
-    "test": "node test.js"
+    "test": "node test.js",
+    "test:installer": "node --test install.test.js"
   },
   "files": [
     "bin/",
