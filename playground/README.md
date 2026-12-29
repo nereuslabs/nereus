@@ -14,7 +14,7 @@ sh playground/build.sh
 python3 -m http.server --bind 127.0.0.1 --directory playground 8765
 ```
 
-Open `http://127.0.0.1:8765/` in a WebAssembly-capable browser. The build creates `playground/checked-add.wasm`, which Git ignores. The page, JavaScript, styles, and compiled guest are served from the same origin.
+Open `http://127.0.0.1:8765/` in a WebAssembly-capable browser. The build creates `playground/checked-add.wasm` and copies the shared beacon to `playground/lighthouse.svg`. Git ignores both outputs. Serve the page, scripts, stylesheet, beacon, and guest from the same origin.
 
 ## Test
 
@@ -38,3 +38,29 @@ npm run test:browser
 The tests start their own loopback server and close it after the desktop keyboard and emulated mobile touch flows finish. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed Chromium binary if browser downloads are unavailable. Set `NEREUS_WASI_SCREENSHOT_DIR` to save screenshots of both completed flows.
 
 The runner is dedicated to this exercise. It fetches a fixed asset without credentials or redirects, accepts the fixture's exact import and export names and kinds, and instantiates the guest with one page of memory for each run. The host provides only bounded stdout with no file, network, clock or persistence API. The playground is designed for its bundled guest and preset cases. It provides no editor, guest uploads, or general-purpose sandbox for arbitrary modules.
+
+## Browser lesson design
+
+The exercise opens directly on a single responsive Rust lesson. Learners select a preset
+case, read the expression, predict the result, and run it. The result appears below the
+form with the guest output, prediction feedback, and a short reflection. Learners can
+move to the next untried case or use the operands menu to revisit one. After the third
+successful run, a comparison question ties the cases together.
+
+The exercise keeps native select and radio controls, visible keyboard focus, touch-sized
+targets, and a live result region. The next-case action focuses the operands menu. Failed
+runs can be retried, changing inputs cancels the pending run, and neither grants progress.
+A completed case counts once per page load.
+
+The browser controls case selection, prediction, feedback, and progress. The trusted
+Rust guest evaluates the preset operands and returns output via the bounded WASI host.
+The browser exercise does not load the native CLI, learning engine, storage, or LLM
+providers. The runner executes the bundled guest on the main thread and has no CPU
+time limit. It is not a general-purpose sandbox.
+
+Keep the exercise build in this repository so the page, host, guest, and browser tests
+share one revision. A future release could publish the built static files under a dedicated
+path on the official site or on a separate static origin. Either option requires WebAssembly
+MIME coverage, a release policy for the built files, and owner approval. An expanded
+browser curriculum or integration with native learning sessions would need a separate
+design for data and execution boundaries.

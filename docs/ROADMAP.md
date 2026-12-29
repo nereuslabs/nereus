@@ -80,7 +80,7 @@ gantt
   - **Distributed Multi-Agent Swarm**: Blackboard pattern orchestration allowing parallel specialized agents (Compiler, Code Reviewer, Security Auditor, Performance Benchmarker) to critique code submissions concurrently.
   - **Socratic Voice Cockpit**: Real-time voice interaction over local Whisper STT and streaming TTS for conversational terminal coding drills.
   - **Language Server Protocol (LSP) Bridge**: Direct background communication with `rust-analyzer` to feed deep compiler diagnostics directly into `ExaminerAgent`.
-  - **WebAssembly WASI Browser Cockpit**: Web-based zero-installation Nereus interactive terminal playground compiled to WASM.
+  - **Browser WASI lesson**: Standalone checked-addition exercise on `develop` using a bundled Rust guest. See the [playground guide](../playground/README.md) for scope and local verification.
 
 ---
 

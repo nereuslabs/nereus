@@ -11,6 +11,7 @@ const guestPath = '/checked-add.wasm';
 const assetFiles = [
   ['/', 'index.html', 'text/html; charset=utf-8'],
   ['/styles.css', 'styles.css', 'text/css; charset=utf-8'],
+  ['/lighthouse.svg', 'lighthouse.svg', 'image/svg+xml'],
   ['/app.mjs', 'app.mjs', 'text/javascript; charset=utf-8'],
   ['/runner.mjs', 'runner.mjs', 'text/javascript; charset=utf-8'],
   [guestPath, 'checked-add.wasm', 'application/wasm'],
@@ -104,6 +105,51 @@ async function tabTo(page, locator) {
   assert.equal(await isFocused(locator), true, 'the target should be reachable with Tab');
 }
 
+test('announces the current status and retries a failed guest run by keyboard', { timeout: 30_000 }, async (context) => {
+  const page = await openExercise(context);
+  const output = page.locator('#output');
+  const status = page.locator('#run-status');
+  const reflection = page.locator('#reflection');
+  const next = page.getByRole('button', { name: 'Try the next untried case' });
+  const run = page.getByRole('button', { name: 'Run exercise' });
+  const intercepted = Promise.withResolvers();
+  const submit = () => page.keyboard.press('Enter');
+
+  assert.equal(await output.textContent(), 'No exercise run yet.');
+  assert.equal(await output.isVisible(), true);
+  await page.getByRole('radio', { name: 'Some(sum)', exact: true }).check();
+  await tabTo(page, run);
+  await page.route(`${origin}${guestPath}`, intercepted.resolve, { times: 1 });
+  const [route] = await Promise.all([intercepted.promise, submit()]);
+
+  assert.equal(await output.isVisible(), false);
+  assert.equal(await reflection.isVisible(), false);
+  assert.equal(await next.isVisible(), false);
+  assert.equal(await run.isDisabled(), true);
+  assert.equal(await isFocused(run), true);
+  assert.equal(await status.textContent(), 'Running the WebAssembly exercise…');
+
+  await route.fulfill({ status: 503 });
+  await page.getByText('The exercise could not run.', { exact: false }).waitFor();
+  assert.equal(await output.isVisible(), false);
+  assert.equal(await reflection.isVisible(), false);
+  assert.equal(await next.isVisible(), false);
+  assert.equal(await page.locator('#practice-progress').textContent(), '0 of 3 cases completed');
+  assert.equal(await run.isEnabled(), true);
+  assert.equal(await isFocused(run), true);
+
+  await runCase(page, submit, 'Some(42)', 1);
+  assert.equal(await output.isVisible(), true);
+  assert.equal(await next.isVisible(), true);
+  assert.equal(await isFocused(run), true);
+  await runCase(page, submit, 'Some(42)', 1);
+
+  await page.getByLabel('Operands').selectOption('atLimit');
+  assert.equal(await output.textContent(), 'No exercise run yet.');
+  assert.equal(await output.isVisible(), true);
+  assert.equal(await status.textContent(), '');
+});
+
 async function checkCompletion(page, viewportName) {
   await page.getByRole('heading', { name: 'Compare all three results' }).waitFor();
   assert.equal(await page.locator('#next-case').isVisible(), false);
@@ -133,6 +179,7 @@ test('completes the exercise with the desktop keyboard', { timeout: 40_000 }, as
   await tabTo(page, run);
   await runCase(page, submit, 'Some(42)', 1);
   assert.equal(await page.locator('#run-status').textContent(), 'The guest returned a different result from your prediction.');
+  assert.equal(await isFocused(run), true, 'the run button should retain keyboard focus');
 
   await tabTo(page, run);
   await runCase(page, submit, 'Some(42)', 1);
