@@ -25,6 +25,7 @@ function resetRun() {
   pending = undefined;
   runButton.removeAttribute('aria-disabled');
   output.textContent = 'No exercise run yet.';
+  output.hidden = false;
   status.textContent = '';
   reflection.hidden = true;
 }
@@ -59,6 +60,7 @@ form.addEventListener('submit', async (event) => {
   const current = new AbortController();
   pending = current;
   runButton.setAttribute('aria-disabled', 'true');
+  output.hidden = true;
   status.textContent = 'Running the WebAssembly exercise…';
 
   try {
@@ -67,6 +69,7 @@ form.addEventListener('submit', async (event) => {
     if (!result.trim()) throw new Error('The WebAssembly exercise returned no output.');
 
     output.textContent = result;
+    output.hidden = false;
     status.textContent = result.startsWith(prediction)
       ? 'Your prediction matches the guest output.'
       : 'The guest returned a different result from your prediction.';
