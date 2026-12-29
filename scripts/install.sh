@@ -1,17 +1,47 @@
 #!/bin/sh
-# Nereus 2.0 POSIX Single-Line Shell Installer
-# Usage:
-#   curl -fsSL https://nereuslabs.github.io/install.sh | sh
-#
-# Supported Platforms:
-#   - macOS (Apple Silicon arm64 & Intel x64)
-#   - Linux (x64 & arm64)
+# Install a GitHub release from an existing Nereus checkout.
+# Run with: sh scripts/install.sh
 
 set -e
 
 REPO="nereuslabs/nereus"
 FALLBACK_VERSION="v0.3.0"
 DEST_DIR="${NEREUS_INSTALL_DIR:-$HOME/.local/bin}"
+
+verify_release_archive() {
+  checksum_path="$TMP_DIR/release.sha256"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --proto '=https' --proto-redir '=https' -o "$checksum_path" -- "$2" || return 1
+  else
+    wget -qO "$checksum_path" -- "$2" || return 1
+  fi
+
+  expected="$(LC_ALL=C awk -v archive="$3" '
+    NR == 1 && NF == 2 && ($2 == archive || $2 == "*" archive) &&
+        $1 ~ /^[0-9a-fA-F]+$/ && length($1) == 64 { digest = tolower($1) }
+    END {
+      if (NR != 1 || !digest) exit 1
+      print digest
+    }
+  ' "$checksum_path")" || {
+    echo "Error: Invalid release checksum record for $3." >&2
+    return 1
+  }
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum < "$1")" || return 1
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 < "$1")" || return 1
+  else
+    echo "Error: Install sha256sum or shasum to verify the release archive." >&2
+    return 1
+  fi
+
+  if [ "${actual%% *}" != "$expected" ]; then
+    echo "Error: Release archive SHA-256 does not match for $3." >&2
+    return 1
+  fi
+}
 
 # ANSI Colors (disabled if stdout is not a TTY)
 if [ -t 1 ]; then
@@ -30,7 +60,7 @@ else
   RESET=""
 fi
 
-echo "${CYAN}${BOLD}🌊 Nereus 2.0 Terminal Coding Mentor Installer${RESET}"
+echo "${CYAN}${BOLD}🌊 Nereus terminal installer${RESET}"
 echo "=================================================="
 
 # 1. Detect Operating System
@@ -45,7 +75,7 @@ case "$OS" in
   *)
     echo "${RED}Error: Unsupported operating system: ${OS}.${RESET}"
     echo "Nereus currently supports macOS and Linux via this shell installer."
-    echo "For Windows, install via npm: npm install -g @nereuslabs/nereus"
+    echo "See GitHub Releases for available binaries."
     exit 1
     ;;
 esac
@@ -103,19 +133,31 @@ else
     fi
   fi
 
+  case "$TAG" in
+    *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-]*)
+      echo "Error: Invalid release tag." >&2
+      exit 1
+      ;;
+    v[0-9]*) ;;
+    *)
+      echo "Error: Invalid release tag." >&2
+      exit 1
+      ;;
+  esac
+
   TARBALL="nereus-${TAG}-${OS}-${ARCH}.tar.gz"
-  URL="${NEREUS_DOWNLOAD_URL:-https://github.com/${REPO}/releases/download/${TAG}/${TARBALL}}"
+  RELEASE_URL="https://github.com/${REPO}/releases/download/${TAG}/${TARBALL}"
+  URL="${NEREUS_DOWNLOAD_URL:-$RELEASE_URL}"
 
   echo "Downloading ${BOLD}${TAG}${RESET} (${OS}-${ARCH})..."
-  echo "URL: ${URL}"
 
   DOWNLOAD_SUCCESS=0
   if command -v curl >/dev/null 2>&1; then
-    if curl -fL "$URL" -o "$TMP_DIR/$TARBALL" 2>/dev/null; then
+    if curl -fsSL -o "$TMP_DIR/$TARBALL" -- "$URL" 2>/dev/null; then
       DOWNLOAD_SUCCESS=1
     fi
   elif command -v wget >/dev/null 2>&1; then
-    if wget -qO "$TMP_DIR/$TARBALL" "$URL" 2>/dev/null; then
+    if wget -qO "$TMP_DIR/$TARBALL" -- "$URL" 2>/dev/null; then
       DOWNLOAD_SUCCESS=1
     fi
   else
@@ -125,8 +167,7 @@ else
   fi
 
   if [ "$DOWNLOAD_SUCCESS" -ne 1 ]; then
-    echo "${YELLOW}Warning: Prebuilt release archive could not be downloaded from GitHub.${RESET}"
-    echo "URL attempted: ${URL}"
+    echo "${YELLOW}Warning: Prebuilt release archive could not be downloaded.${RESET}"
 
     # Check if a local workspace build exists to recover
     SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -140,12 +181,16 @@ else
     else
       echo "${RED}Error: Failed to obtain Nereus binary.${RESET}"
       echo "You can build Nereus from source with:"
-      echo "  cargo install nereus-cli"
+      echo "  cargo install --git https://github.com/${REPO}.git --tag ${TAG} nereus-cli"
       exit 1
     fi
   else
-    echo "Extracting release archive..."
-    tar -xzf "$TMP_DIR/$TARBALL" -C "$TMP_DIR"
+    if ! verify_release_archive "$TMP_DIR/$TARBALL" "${RELEASE_URL}.sha256" "$TARBALL"; then
+      echo "Error: Could not verify the downloaded Nereus archive." >&2
+      exit 1
+    fi
+    echo "Release SHA-256 verified. Extracting $TARBALL..."
+    tar -xzf "$TMP_DIR/$TARBALL" -C "$TMP_DIR" nereus
   fi
 
   if [ ! -f "$TMP_DIR/nereus" ]; then
@@ -160,7 +205,7 @@ else
   chmod +x "$DEST_DIR/nereus"
 fi
 
-# 7. Post-Installation Verification & Path Guidance
+# 7. Report the installed path
 echo ""
 echo "${GREEN}${BOLD}✨ Nereus was successfully installed to:${RESET} ${DEST_DIR}/nereus"
 echo ""
@@ -172,18 +217,7 @@ case ":$PATH:" in
     ;;
   *)
     echo "${YELLOW}⚠️  ${DEST_DIR} is NOT in your current PATH.${RESET}"
-    echo "To run 'nereus' from any terminal, add the following line to your shell configuration:"
-    echo ""
-    if [ -n "$ZSH_VERSION" ] || [ "$(basename "$SHELL" 2>/dev/null)" = "zsh" ]; then
-      echo "  ${CYAN}echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc${RESET}"
-      echo "  ${CYAN}source ~/.zshrc${RESET}"
-    elif [ -n "$BASH_VERSION" ] || [ "$(basename "$SHELL" 2>/dev/null)" = "bash" ]; then
-      echo "  ${CYAN}echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc${RESET}"
-      echo "  ${CYAN}source ~/.bashrc${RESET}"
-    else
-      echo "  ${CYAN}export PATH=\"\$HOME/.local/bin:\$PATH\"${RESET}"
-    fi
-    echo ""
+    printf '%s\n' "Run ${DEST_DIR}/nereus directly or add ${DEST_DIR} to PATH."
     ;;
 esac
 
