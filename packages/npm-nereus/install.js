@@ -111,8 +111,12 @@ async function verifyChecksum(archivePath, expected) {
 
 function extractArchive(archivePath, destDir) {
   const isZip = path.extname(archivePath) === ".zip";
-  // Windows supplies bsdtar as tar.exe, which supports the published ZIP.
-  const tool = isZip ? "tar.exe" : "tar";
+  const systemRoot = process.env.SystemRoot;
+  if (isZip && (!systemRoot || !path.isAbsolute(systemRoot))) {
+    throw new Error("Windows SystemRoot must be an absolute path to locate the system tar.exe.");
+  }
+  // Use the Windows archive tool even when Git Bash puts GNU tar first on PATH.
+  const tool = isZip ? path.join(systemRoot, "System32", "tar.exe") : "tar";
   const result = spawnSync(tool, [isZip ? "-xf" : "-xzf", archivePath, "-C", destDir], {
     stdio: "inherit",
   });

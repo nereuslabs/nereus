@@ -27,6 +27,12 @@ From this directory, pack the wrapper, install the resulting tarball into an
 empty project, and run `nereus --version` from that project's `node_modules/.bin`.
 The default postinstall downloads the corresponding GitHub release archive.
 This verifies a local package build.
+Run `npm run test:release` to exercise this path in an isolated project. It
+downloads the pinned GitHub release archive during postinstall and verifies
+that both the installed binary and npm command print the expected version.
+The package workflow runs this check on Linux x86-64, Apple Silicon and Windows
+x86-64 for PRs touching the wrapper. The loopback-only `npm run test:installer`
+checks archive extraction and failure behavior without a release download.
 
 For development, `NEREUS_LOCAL_BIN` specifies a local binary fallback,
 `NEREUS_BIN_PATH` selects an explicit launcher binary, and
