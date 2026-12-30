@@ -6,9 +6,11 @@
 
 The roadmap is structured into chronological engineering milestones, transitioning Nereus from initial architectural prototypes through its modular multi-agent ecosystem and onwards to distributed collaborative mentorship.
 
+The chart records the original milestone windows. The latest published alpha is [v0.3.0](https://github.com/nereuslabs/nereus/releases/tag/v0.3.0). See the [first-run guide](../README.md#try-nereus) for the release and previews available from `develop`.
+
 ```mermaid
 gantt
-    title Nereus Engineering Milestones
+    title Nereus Engineering Milestones (Original Planning Windows)
     dateFormat  YYYY-MM-DD
     section Architectural Foundations
     Phase 0 - Spec & Domain Models (v0.1.0)       :done, p0, 2026-10-15, 2026-11-02
@@ -36,17 +38,17 @@ gantt
 
 ### Phase 1: Modular Workspace & Terminal MVP Release ✅
 * **Version**: `v0.2.0` (Completed 2026-11-14)
-* **Focus**: 9-crate Cargo workspace, compile-time algebraic FSM, and full Ratatui TUI cockpit.
+* **Focus**: 9-crate Cargo workspace, compile-time algebraic FSM, and Ratatui cockpit components.
 * **Deliverables**:
   - Decoupled 9-crate Cargo workspace: `nereus-core`, `nereus-engine`, `nereus-agents`, `nereus-llm`, `nereus-sandbox`, `nereus-storage`, `nereus-tui`, `nereus-plugin`, `nereus-cli`.
   - Core algebraic state machine (`enum LearningState`) with deterministic Socratic threshold formula:
     $$\text{Threshold} = \min\left(70.0 + (\text{topic.difficulty} \times 15.0),\, 85.0\right)$$
   - 4 foundational pedagogical agents: `DiagnosticAgent`, `CoachAgent` (DAG topological sort), `TutorAgent`, and `ExaminerAgent`.
   - In-memory WebAssembly sandbox powered by `wasmtime` with strict fuel and memory caps, alongside host `rustc` compiler scratchpad.
-  - Ratatui full-screen interactive cockpit: split panes, rotating Socratic Lighthouse, interactive diagnostic quiz, and syntax-highlighted editor.
+  - Ratatui cockpit components: split panes, rotating Socratic Lighthouse, diagnostic quiz widget, and syntax-highlighted editor.
   - SQLite session persistence with Write-Ahead Logging (WAL) mode and automated schema migrations.
   - Standardized Socratic Mentor Benchmark Suite (`nereus bench`).
-  - Multi-platform packaging: npm binary launcher (`@nereuslabs/nereus`), Homebrew formula (`nereuslabs/tap/nereus`), and multi-arch GitHub Actions release pipeline.
+  - Multi-platform packaging: a checked-in [npm binary launcher](../packages/npm-nereus/) and [Homebrew formula](../Formula/nereus.rb), plus the GitHub Actions release pipeline. Public npm and Homebrew tap installs remain unverified. The [alpha install guide](../README.md#install) lists the published archives and their checksums.
 
 ---
 
@@ -58,7 +60,7 @@ gantt
     - `syn::visit` traversal detecting redundant `.clone()`, dangerous `.unwrap()`, unvetted `unsafe`, and C-style index loops with Socratic remediation hints.
   - **In-Process Local LLM Inference Engine** (`nereus-llm`):
     - Pure-Rust `LocalCandleClient` via Hugging Face `candle` tensor framework and native `OllamaClient` alongside cloud providers.
-    - CLI provider switching (`nereus provider`) and in-cockpit runtime hot-switching (`Ctrl+P` / `F2`).
+    - Provider switching in the workspace and Ratatui controls. The published CLI selects OpenRouter through an API key and defaults to the deterministic stub when no key is set.
   - **Advanced Specialized Agents** (`nereus-agents`):
     - `LibrarianAgent`: Offline standard library and Rustonomicon search, compiler error citation mapping (`E0382`, `E0597`, etc.).
     - `AdversaryAgent`: Property-based educational fuzzing with boundary stress, arithmetic overflow, and concurrency race vectors.
@@ -76,6 +78,8 @@ gantt
 ### Phase 3: Distributed Swarm Collaboration & Socratic Voice Cockpit 🚀
 * **Target Version**: `v0.4.0` (Target: Q4 2026)
 * **Focus**: Multi-device synchronization, decentralized agent swarm, and real-time voice interaction.
+* **Local advisory on `develop`**: [Offline Rust review](../README.md#review-rust-locally) via `nereus review` and a read-only terminal view via `nereus cockpit --source FILE`. These commands analyze source statically. Native LSP integration is planned below.
+
 * **Planned Deliverables**:
   - **Distributed Multi-Agent Swarm**: Blackboard pattern orchestration allowing parallel specialized agents (Compiler, Code Reviewer, Security Auditor, Performance Benchmarker) to critique code submissions concurrently.
   - **Socratic Voice Cockpit**: Real-time voice interaction over local Whisper STT and streaming TTS for conversational terminal coding drills.
