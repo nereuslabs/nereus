@@ -66,32 +66,31 @@ fn review_raw_source_with_compiler_stderr_file() {
         })
     );
 
+    std::fs::write(&stderr_file, vec![b' '; 32 * 1024]).unwrap();
+    assert!(run_review_with_args(source, &db, &args).status.success());
+
     for (bytes, expected_error) in [
-        (vec![b' '; 32 * 1024], None),
         (
             vec![b' '; 32 * 1024 + 1],
-            Some("compiler stderr file exceeds 32768 bytes"),
+            "compiler stderr file exceeds 32768 bytes",
         ),
         (
             b"private invalid text\xff".to_vec(),
-            Some("expected UTF-8 compiler stderr"),
+            "expected UTF-8 compiler stderr",
         ),
     ] {
         std::fs::write(&stderr_file, bytes).unwrap();
-        let output = run_review_with_args(source, &db, &args);
-        if let Some(expected_error) = expected_error {
-            assert!(!output.status.success());
-            assert!(output.stdout.is_empty());
-            let error = String::from_utf8(output.stderr).unwrap();
-            assert!(error.contains(expected_error), "{error}");
-            assert!(!error.contains("private"));
-        } else {
-            assert!(output.status.success());
-        }
+        // Invalid evidence is rejected before the command reads stdin.
+        let output = run_review_with_args(b"", &db, &args);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(expected_error), "{error}");
+        assert!(!error.contains("private"));
     }
 
     let directory = run_review_with_args(
-        source,
+        b"",
         &db,
         &[
             "--input",
