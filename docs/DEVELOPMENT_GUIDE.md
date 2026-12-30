@@ -26,7 +26,7 @@ Add required components:
 ```bash
 rustup component add rustfmt
 rustup component add clippy
-rustup target add wasm32-wasi  # For WebAssembly sandbox development
+rustup target add wasm32-wasip1  # For WebAssembly sandbox and browser preview development
 ```
 
 ---

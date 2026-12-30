@@ -1,5 +1,7 @@
 # Nereus WASI playground
 
+See the [static-preview guide](STATIC_PREVIEW.md) to stage the lesson and serve it under a local project subpath.
+
 This browser exercise asks learners to predict the result of Rust's `u8::checked_add` for three preset operand pairs. A repository-owned Rust guest evaluates each pair and writes its result through WASI Preview 1 `fd_write`. The browser compares that output with the prediction and offers a question about the case just run.
 
 Each case counts toward progress the first time its guest run succeeds, even if the prediction differs. Learners can pick any case, follow the next untried case, and revisit cases after completing all three. A final question asks them to compare the results. Progress lasts until the page is reloaded.
