@@ -691,12 +691,16 @@ impl SqliteStorage {
         match res {
             Ok(records) if !records.is_empty() => Ok(records),
             _ => {
-                // Fallback to substring query via LIKE
-                let pattern = format!("%{sanitized}%");
+                // Escape the literal query before adding the substring wildcards.
+                let literal = sanitized
+                    .replace('\\', r"\\")
+                    .replace('%', r"\%")
+                    .replace('_', r"\_");
+                let pattern = format!("%{literal}%");
                 let fallback_sql = r#"
                     SELECT id, session_id, topic_id, score, verdict, attempts, feedback, timestamp
                     FROM topic_assessment_log
-                    WHERE feedback LIKE ?1 OR topic_id LIKE ?1
+                    WHERE feedback LIKE ?1 ESCAPE '\' OR topic_id LIKE ?1 ESCAPE '\'
                     ORDER BY timestamp DESC
                     LIMIT ?2
                 "#;
