@@ -75,11 +75,16 @@ jobs:
 
       - name: Package archive (Windows)
         if: runner.os == 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.artifact_name }}
         run: |
+          $archive = $env:ARCHIVE
           New-Item -ItemType Directory -Force -Path dist
-          Compress-Archive -Path "target/${{ matrix.target }}/release/nereus.exe" -DestinationPath "dist/${{ matrix.artifact_name }}"
+          Compress-Archive -LiteralPath "target/$env:TARGET/release/nereus.exe" -DestinationPath "dist/$archive"
           cd dist
-          Get-FileHash -Algorithm SHA256 "${{ matrix.artifact_name }}" | ForEach-Object { "$($_.Hash)  $($_.Path)" } > "${{ matrix.artifact_name }}.sha256"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$archive.sha256" -Encoding utf8NoBOM -NoNewline -Value "$hash  $archive`n"
         shell: pwsh
 
       - name: Upload artifact to GitHub Release
