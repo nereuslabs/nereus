@@ -5,8 +5,8 @@
 Nereus 2.0 is built exclusively in **Rust** (2021 Edition).
 
 ### System Requirements
-* **Minimum Supported Rust Version (MSRV)**: Rust 1.78.0 or newer.
-* **Operating Systems**: macOS (Apple Silicon & Intel), Linux (x86_64 & aarch64), Windows 11.
+* **Rust**: Use the stable toolchain. The workspace CI uses stable Rust on Ubuntu.
+* **Published binaries**: See the [installation guide](../README.md#install) for release platforms and archive checksums.
 * **Git**: 2.30+ (with support for `git worktree`).
 
 ### Toolchain Installation
@@ -35,7 +35,7 @@ rustup target add wasm32-wasi  # For WebAssembly sandbox development
 
 Clone the repository and inspect the workspace:
 ```bash
-git clone https://github.com/nereuslabs/nereus.git
+git clone --branch develop https://github.com/nereuslabs/nereus.git
 cd nereus
 ```
 
@@ -55,15 +55,25 @@ cargo build --release
 
 ## 3. Offline-First Testing Discipline
 
-### The Non-Negotiable Testing Rule
-> **Zero API keys and zero network connectivity are required to run 100% of the unit, integration, and UI tests.**
+The default workspace tests use stubs and local fixtures. Dependency setup can require network access, including the Rust and Node packages and Chromium used by the browser tests.
 
-Development and CI pipelines must remain hermetic and deterministic. Live LLM calls are strictly gated behind explicit opt-in environment variables and run only in scheduled or manual benchmark suites.
+### Run the Offline CLI
+
+Use the CLI's `--offline` flag to select `StubLLMClient`. The demo uses a mock exercise runner and writes session data to the SQLite file passed to `--db`.
+
+```bash
+scratch=$(mktemp -d)
+cargo run -p nereus-cli -- --offline --demo --db "$scratch/demo.sqlite"
+cargo run -p nereus-cli -- bench --offline
+```
+
+After Cargo dependencies are cached, add `--offline` before the `--` separator to keep Cargo offline as well.
 
 ### Running Test Suites
 ```bash
-# Run all unit and hermetic integration tests across all workspace crates
-cargo test
+# Run the workspace targets and documentation tests used by CI
+cargo test --workspace --all-targets
+cargo test --workspace --doc
 
 # Run tests for a specific crate (e.g. nereus-agents)
 cargo test -p nereus-agents
@@ -71,37 +81,24 @@ cargo test -p nereus-agents
 # Run tests with backtrace on failure
 RUST_BACKTRACE=1 cargo test -- --nocapture
 
-# Benchmark execution speeds
-cargo bench
+# Run the workspace target tests with cached dependencies
+cargo test --offline --workspace --all-targets
 ```
 
 ### Testing with the Deterministic Stub Client
-In test suites, instantiate `StubLLMClient` to mock LLM responses:
-```rust
-#[tokio::test]
-async fn test_examiner_retry_loop() {
-    let stub_llm = Arc::new(StubLLMClient::new());
-    let mock_sandbox = Arc::new(MockSandboxRunner::failing_compiler());
-    
-    let examiner = ExaminerAgent::new(stub_llm, mock_sandbox);
-    let assessment = examiner.evaluate_submission(&topic, "pub fn broken() {}").await.unwrap();
-    
-    assert_eq!(assessment.verdict, Verdict::Retry);
-    assert!(assessment.feedback.contains("compiler error"));
-}
-```
+Use `StubLLMClient` for deterministic responses in tests. The [LLM test suite](../crates/nereus-llm/tests/test_llm.rs) shows how to use its default, canned text, and canned JSON responses.
 
 ---
 
 ## 4. Coding Standards & Quality Gates
 
-All pull requests and commits are verified by automated GitHub Actions CI. Code that fails any of these quality gates will be rejected:
+GitHub Actions runs these checks for pull requests and pushes to `develop` and `main`.
 
 ### 1. Code Formatting (`rustfmt`)
 All code must adhere to the official Rust formatting rules:
 ```bash
 # Check formatting without modifying files (CI check)
-cargo fmt --all -- --check
+cargo fmt --all --check
 
 # Automatically format all workspace files
 cargo fmt --all
@@ -110,7 +107,7 @@ cargo fmt --all
 ### 2. Linting & Idiomatic Checks (`clippy`)
 Clippy warnings are treated as hard errors in CI:
 ```bash
-cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 Common Clippy invariants enforced:
@@ -136,9 +133,8 @@ cd ../worktrees/sandbox-wasm
 ### Best Practices for Worktree Isolation
 1. **Scope Commits to One Crate**: Keep changes strictly localized to the target crate under `crates/<crate-name>/`.
 2. **Never Edit Common Types Without Sync**: If modifying `crates/nereus-core/`, ensure downstream crates are updated and verified across all active branches before opening a PR.
-3. **Clean Up When Merged**:
+3. **Clean Up When Merged**: Run this from the original repository checkout.
    ```bash
-   cd /Users/yan/Pets/Nereus
    git worktree remove ../worktrees/sandbox-wasm
    ```
 
@@ -179,12 +175,13 @@ docs(architecture): add Mermaid sequence diagram for tutoring loop
 
 | Variable | Default Value | Description |
 | :--- | :--- | :--- |
-| `NEREUS_OFFLINE` | `false` | When set to `true` or `1`, forces all agents to use the deterministic `StubLLMClient`. |
-| `NEREUS_API_KEY` | *(None)* | OpenRouter or Anthropic API key for live inference. |
-| `NEREUS_MODEL` | `openrouter/auto` | Target model slug for live LLM completions. |
-| `NEREUS_DB_PATH` | `~/.nereus/nereus.db`| File path to the SQLite session storage database. |
-| `NEREUS_TIMEOUT` | `5` | Maximum execution timeout (in seconds) for sandbox runs. |
-| `RUST_LOG` | `info` | Log verbosity filter (`trace`, `debug`, `info`, `warn`, `error`). |
+| `NEREUS_API_KEY` | Unset | OpenRouter API key. Preferred by the learning session when both OpenRouter key variables are set. |
+| `OPENROUTER_API_KEY` | Unset | Alternative OpenRouter API key for the learning session. Preferred by `bench` when its model selects OpenRouter. |
+| `ANTHROPIC_API_KEY` | Unset | API key for `bench` when its model selects Anthropic. |
+| `NEREUS_DB_PATH` | `~/.nereus/nereus.db` | Path to the SQLite session database. The `--db` argument takes precedence. |
+| `RUST_LOG` | `error` | Tracing filter for the CLI. |
+
+Use `--offline` for the demo and `bench --offline` for the benchmark. The benchmark's `--model` argument defaults to `stub`. A learning session without either OpenRouter key uses the deterministic stub.
 
 ---
 
