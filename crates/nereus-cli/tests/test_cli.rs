@@ -3,7 +3,10 @@
 
 use clap::Parser;
 use nereus_cli::{run, Cli};
-use nereus_storage::SqliteStorage;
+use nereus_core::models::UserProfile;
+use nereus_core::state::StateMachineContext;
+use nereus_storage::{AssessmentRecord, SqliteStorage};
+use std::process::Command;
 use uuid::Uuid;
 
 fn temp_db_path() -> String {
@@ -18,6 +21,54 @@ fn cleanup_db(path: &str) {
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(format!("{path}-wal"));
     let _ = std::fs::remove_file(format!("{path}-shm"));
+}
+
+#[tokio::test]
+async fn search_matches_literal_punctuation_in_assessment_history() {
+    let db = temp_db_path();
+    let storage = SqliteStorage::new(&db).unwrap();
+    let context = StateMachineContext::new(UserProfile::default(), false);
+    storage.save_session_atomic(&context, None).await.unwrap();
+
+    for (topic, feedback) in [
+        ("percent-topic", "Reached the limit of 50%."),
+        ("underscore_topic", "Practiced identifier naming."),
+        ("backslash-topic", r"Used a path with a \ separator."),
+        ("ordinary-topic", "Practiced borrowing."),
+    ] {
+        let assessment =
+            AssessmentRecord::new(context.session_id, topic, 80.0, "pass", 1, feedback);
+        storage.record_assessment(&assessment).await.unwrap();
+    }
+    drop(storage);
+
+    for (query, expected_topic) in [
+        ("%", Some("percent-topic")),
+        ("_", Some("underscore_topic")),
+        (r"\", Some("backslash-topic")),
+        (r"%_\", None),
+        ("limit", Some("percent-topic")),
+        ("orrow", Some("ordinary-topic")),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_nereus"))
+            .args(["--db", &db, "search", query])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        if let Some(topic) = expected_topic {
+            assert!(
+                stdout.contains("Found 1 matching assessment(s)") && stdout.contains(topic),
+                "{query:?}: {stdout}"
+            );
+        } else {
+            assert!(
+                stdout.contains("No assessments found"),
+                "{query:?}: {stdout}"
+            );
+        }
+    }
+    cleanup_db(&db);
 }
 
 #[tokio::test]
