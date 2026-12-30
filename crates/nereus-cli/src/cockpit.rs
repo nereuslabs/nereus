@@ -1,6 +1,6 @@
 //! Offline entry point for the cockpit's static review view.
 
-use crate::review::{read_review_input, write_text_report};
+use crate::review::{open_regular_file, read_review_input, write_text_report};
 use anyhow::{ensure, Context, Result};
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -12,7 +12,6 @@ use nereus_agents::review::{review_submission, ReviewRequest};
 use nereus_tui::{CockpitApp, FocusedPane};
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
-use std::fs::OpenOptions;
 use std::io::{self, IsTerminal};
 use std::path::Path;
 
@@ -41,29 +40,7 @@ pub async fn cockpit_command(path: &Path) -> Result<()> {
 }
 
 fn read_source(path: &Path) -> Result<String> {
-    ensure!(
-        path.metadata()
-            .context("could not access the source file")?
-            .is_file(),
-        "cockpit source must be a regular file"
-    );
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // If the path was replaced with a FIFO after the metadata check, open cannot block.
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = options
-        .open(path)
-        .context("could not open the source file")?;
-    ensure!(
-        file.metadata()
-            .context("could not inspect the source file")?
-            .is_file(),
-        "cockpit source must be a regular file"
-    );
+    let file = open_regular_file(path, "source", "cockpit source must be a regular file")?;
     let input = read_review_input(file, "could not read the source file")?;
     String::from_utf8(input).context("expected UTF-8 Rust source")
 }

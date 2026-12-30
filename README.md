@@ -39,6 +39,14 @@ cargo run -p nereus-cli -- cockpit --source submission.rs
 
 The cockpit needs an interactive terminal. Use Tab to switch between source and guidance, Up/Down or Page Up/Page Down to scroll, and `q` to exit.
 
+To include compiler stderr you already saved, pass its UTF-8 file with `--input rust`.
+
+```sh
+cargo run -p nereus-cli -- review --input rust --compiler-stderr-file compiler.stderr --format text < submission.rs
+```
+
+This reads the file locally and labels its diagnostic findings as caller-supplied and unverified. The file option accepts up to 32 KiB and the review does not start a compiler.
+
 For scripts, `review` reads and writes JSON by default:
 
 ```sh

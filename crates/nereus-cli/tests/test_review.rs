@@ -30,6 +30,116 @@ fn unused_db_path() -> std::path::PathBuf {
 }
 
 #[test]
+fn review_raw_source_with_compiler_stderr_file() {
+    let db = unused_db_path();
+    let fixture = std::env::temp_dir().join(format!("nereus review evidence {}", Uuid::new_v4()));
+    std::fs::create_dir(&fixture).unwrap();
+    let stderr_file = fixture.join("compiler stderr.txt");
+    let args = [
+        "--input",
+        "rust",
+        "--compiler-stderr-file",
+        stderr_file.to_str().unwrap(),
+    ];
+    let source = b"fn copy(value: String) -> String { value.clone() }";
+    let stderr = b"error[E0308]: private compiler text\n --> private/path.rs:7:3\n";
+    std::fs::write(&stderr_file, stderr).unwrap();
+
+    let output = run_review_with_args(source, &db, &args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(!report.contains("private"));
+    let report: Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(
+        report["code_review"]["findings"][0]["rule_id"],
+        "CLONE_USAGE"
+    );
+    assert_eq!(
+        report["compiler_diagnostics"],
+        json!({
+            "status": "caller_supplied",
+            "findings": [{ "level": "error", "code": "E0308", "line": 7, "column": 3 }]
+        })
+    );
+
+    for (bytes, expected_error) in [
+        (vec![b' '; 32 * 1024], None),
+        (
+            vec![b' '; 32 * 1024 + 1],
+            Some("compiler stderr file exceeds 32768 bytes"),
+        ),
+        (
+            b"private invalid text\xff".to_vec(),
+            Some("expected UTF-8 compiler stderr"),
+        ),
+    ] {
+        std::fs::write(&stderr_file, bytes).unwrap();
+        let output = run_review_with_args(source, &db, &args);
+        if let Some(expected_error) = expected_error {
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert!(error.contains(expected_error), "{error}");
+            assert!(!error.contains("private"));
+        } else {
+            assert!(output.status.success());
+        }
+    }
+
+    let directory = run_review_with_args(
+        source,
+        &db,
+        &[
+            "--input",
+            "rust",
+            "--compiler-stderr-file",
+            fixture.to_str().unwrap(),
+        ],
+    );
+    assert!(!directory.status.success());
+    assert!(String::from_utf8_lossy(&directory.stderr)
+        .contains("compiler stderr must be a regular file"));
+    assert!(!db.parent().unwrap().exists());
+    std::fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
+fn review_rejects_compiler_stderr_file_with_json_before_reading_stdin() {
+    let missing = unused_db_path();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nereus"))
+        .args(["review", "--compiler-stderr-file"])
+        .arg(&missing)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let exited = loop {
+        if child.try_wait().unwrap().is_some() {
+            break true;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            break false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(exited, "input-mode validation must precede reading stdin");
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("--compiler-stderr-file requires --input rust"));
+}
+
+#[test]
 fn review_accepts_raw_rust_and_prints_a_plain_socratic_report() {
     let db = unused_db_path();
     let source = "fn copy(value: String) -> String { value.clone() }";
