@@ -93,7 +93,10 @@ jobs:
 
       - name: Build and test the exercise
         run: |
-          sh playground/build.sh
+          preview_root="$RUNNER_TEMP/nereus-wasi-preview"
+          mkdir -p "$preview_root/landing"
+          sh playground/stage-preview.sh "$preview_root/landing/playground"
+          printf 'NEREUS_PREVIEW_ROOT=%s\n' "$preview_root" >> "$GITHUB_ENV"
           node --test playground/runner.test.mjs
 
       - name: Install browser test dependencies
@@ -110,3 +113,8 @@ jobs:
         if: github.event_name == 'pull_request'
         working-directory: playground
         run: npm run test:browser
+
+      - name: Test the staged preview under a project subpath
+        if: github.event_name == 'pull_request'
+        working-directory: playground
+        run: npm run test:preview
