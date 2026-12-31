@@ -29,12 +29,22 @@ fn unused_db_path() -> std::path::PathBuf {
         .join("db.sqlite")
 }
 
+fn assert_review_omits(output: &Output, sentinels: &[&str]) {
+    for (stream, bytes) in [("stdout", &output.stdout), ("stderr", &output.stderr)] {
+        let text = String::from_utf8_lossy(bytes);
+        for sentinel in sentinels {
+            assert!(!text.contains(sentinel), "{stream} exposed {sentinel}");
+        }
+    }
+}
+
 #[test]
 fn review_raw_source_with_compiler_stderr_file() {
     let db = unused_db_path();
     let fixture = std::env::temp_dir().join(format!("nereus review evidence {}", Uuid::new_v4()));
     std::fs::create_dir(&fixture).unwrap();
-    let stderr_file = fixture.join("compiler stderr.txt");
+    let evidence_name = "nereus accepted evidence sentinel.txt";
+    let stderr_file = fixture.join(evidence_name);
     let args = [
         "--input",
         "rust",
@@ -42,7 +52,9 @@ fn review_raw_source_with_compiler_stderr_file() {
         stderr_file.to_str().unwrap(),
     ];
     let source = b"fn copy(value: String) -> String { value.clone() }";
-    let stderr = b"error[E0308]: private compiler text\n --> private/path.rs:7:3\n";
+    let diagnostic_message = "nereus-accepted-diagnostic-sentinel";
+    let diagnostic_path = "nereus-accepted-source-sentinel/input.rs";
+    let stderr = format!("error[E0308]: {diagnostic_message}\n --> {diagnostic_path}:7:3\n");
     std::fs::write(&stderr_file, stderr).unwrap();
 
     let output = run_review_with_args(source, &db, &args);
@@ -51,9 +63,11 @@ fn review_raw_source_with_compiler_stderr_file() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let report = String::from_utf8(output.stdout).unwrap();
-    assert!(!report.contains("private"));
-    let report: Value = serde_json::from_str(&report).unwrap();
+    assert_review_omits(
+        &output,
+        &[evidence_name, diagnostic_message, diagnostic_path],
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         report["code_review"]["findings"][0]["rule_id"],
         "CLONE_USAGE"
@@ -68,26 +82,6 @@ fn review_raw_source_with_compiler_stderr_file() {
 
     std::fs::write(&stderr_file, vec![b' '; 32 * 1024]).unwrap();
     assert!(run_review_with_args(source, &db, &args).status.success());
-
-    for (bytes, expected_error) in [
-        (
-            vec![b' '; 32 * 1024 + 1],
-            "compiler stderr file exceeds 32768 bytes",
-        ),
-        (
-            b"private invalid text\xff".to_vec(),
-            "expected UTF-8 compiler stderr",
-        ),
-    ] {
-        std::fs::write(&stderr_file, bytes).unwrap();
-        // Invalid evidence is rejected before the command reads stdin.
-        let output = run_review_with_args(b"", &db, &args);
-        assert!(!output.status.success());
-        assert!(output.stdout.is_empty());
-        let error = String::from_utf8(output.stderr).unwrap();
-        assert!(error.contains(expected_error), "{error}");
-        assert!(!error.contains("private"));
-    }
 
     let directory = run_review_with_args(
         b"",
@@ -104,6 +98,63 @@ fn review_raw_source_with_compiler_stderr_file() {
         .contains("compiler stderr must be a regular file"));
     assert!(!db.parent().unwrap().exists());
     std::fs::remove_dir_all(fixture).unwrap();
+}
+
+fn assert_compiler_stderr_rejected(
+    evidence_name: &str,
+    payload_sentinel: &str,
+    bytes: &[u8],
+    expected_error: &str,
+) {
+    let db = unused_db_path();
+    let fixture = std::env::temp_dir().join(format!("nereus review evidence {}", Uuid::new_v4()));
+    std::fs::create_dir(&fixture).unwrap();
+    let stderr_file = fixture.join(evidence_name);
+    std::fs::write(&stderr_file, bytes).unwrap();
+    let output = run_review_with_args(
+        b"",
+        &db,
+        &[
+            "--input",
+            "rust",
+            "--compiler-stderr-file",
+            stderr_file.to_str().unwrap(),
+        ],
+    );
+    std::fs::remove_dir_all(fixture).unwrap();
+
+    assert!(!output.status.success());
+    assert_review_omits(&output, &[evidence_name, payload_sentinel]);
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains(expected_error), "{error}");
+    assert!(!db.parent().unwrap().exists());
+}
+
+#[test]
+fn review_rejects_oversized_compiler_stderr_without_disclosing_it() {
+    let payload_sentinel = "nereus-oversized-diagnostic-sentinel";
+    let mut bytes = payload_sentinel.as_bytes().to_vec();
+    bytes.resize(32 * 1024 + 1, b' ');
+    assert_compiler_stderr_rejected(
+        "nereus oversized evidence sentinel.txt",
+        payload_sentinel,
+        &bytes,
+        "compiler stderr file exceeds 32768 bytes",
+    );
+}
+
+#[test]
+fn review_rejects_invalid_utf8_compiler_stderr_without_disclosing_it() {
+    let payload_sentinel = "nereus-invalid-utf8-diagnostic-sentinel";
+    let mut bytes = payload_sentinel.as_bytes().to_vec();
+    bytes.push(0xff);
+    assert_compiler_stderr_rejected(
+        "nereus invalid utf8 evidence sentinel.txt",
+        payload_sentinel,
+        &bytes,
+        "expected UTF-8 compiler stderr",
+    );
 }
 
 #[test]
