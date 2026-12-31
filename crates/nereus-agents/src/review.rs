@@ -11,7 +11,8 @@ use tokio::sync::{oneshot, Semaphore};
 use tokio::time::{timeout_at, Instant};
 
 const MAX_SOURCE_BYTES: usize = 16 * 1024;
-const MAX_COMPILER_STDERR_BYTES: usize = 32 * 1024;
+/// Maximum size of caller-supplied compiler stderr, in bytes.
+pub const MAX_COMPILER_STDERR_BYTES: usize = 32 * 1024;
 const MAX_SOURCE_TOKENS: usize = 256;
 const AST_WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FINDINGS: usize = 32;

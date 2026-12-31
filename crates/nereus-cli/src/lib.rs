@@ -26,6 +26,7 @@ pub use format::{
     summarize_feedback,
 };
 pub use provider::{switch_llm_provider, switch_sandbox_runner};
+pub use review::review_with_compiler_stderr_file;
 pub use search::search_command;
 pub use session::{delete_session_command, history_command, list_sessions_command};
 pub use sync::{resolve_journal_path, sync_command};
